@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KinHearth — Family Command Center</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Sandbox Demo Banner -->
+  <div id="demo-banner" class="demo-banner">
+    <span><strong>Sandbox Demo Mode:</strong> Exploring sample placeholder data. Nothing here will carry over once you connect your household.</span>
+    <button id="btn-exit-demo" class="btn btn-primary btn-sm">Exit Demo &amp; Set Up My Household</button>
+  </div>
+
+  <!-- Top Navigation Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="btn-menu" class="icon-btn" aria-label="Open Menu" title="Menu">☰</button>
+      <div class="brand">
+        <span class="brand-mark">❖</span>
+        <h1 id="household-title">The Miller Family</h1>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <label for="calendar-switcher" class="sr-only">Active Calendar Circle</label>
+      <select id="calendar-switcher" class="select-pill" title="Switch Household Calendar">
+        <option value="home">🏠 My Household (Full View)</option>
+      </select>
+    </div>
+
+    <div class="topbar-right">
+      <span id="role-badge" class="badge">Demo Admin</span>
+      <button id="btn-launch-screensaver" class="btn btn-ghost btn-sm" title="Start Photo Screensaver Now">🖼️ Screensaver</button>
+      <button id="btn-reset-layout" class="btn btn-ghost btn-sm admin-only" title="Reset Widget Positions & Sizes">Reset Layout</button>
+      <button id="btn-widgets" class="btn btn-ghost btn-sm" title="Choose Visible Widgets">Widgets</button>
+      <button id="btn-fullscreen" class="icon-btn" title="Toggle Fullscreen / Windowed">⛶</button>
+    </div>
+  </header>
+
+  <!-- Slide-Out Menu Drawer -->
+  <div id="drawer-backdrop" class="backdrop hidden"></div>
+  <aside id="nav-drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-header">
+      <h2>KinHearth Menu</h2>
+      <button id="btn-close-drawer" class="icon-btn" aria-label="Close Menu">✕</button>
+    </div>
+
+    <nav class="drawer-nav">
+      <button class="drawer-link active" data-view="dashboard">📅 Main Dashboard</button>
+      <button class="drawer-link" data-view="parents">👤 Parents &amp; Guardians</button>
+      <button class="drawer-link" data-view="kids">🧸 Kid Profiles &amp; Care Cards</button>
+      <button class="drawer-link" data-view="dependents">🐾 Dependents &amp; Care Cards</button>
+      <button class="drawer-link" data-view="contacts">📞 Family &amp; Emergency Contacts</button>
+      <button class="drawer-link" data-view="shared">🔗 Shared Family Circles</button>
+      <button class="drawer-link" data-view="appearance">🎨 Themes &amp; Wallpaper</button>
+      <button class="drawer-link" data-view="settings">⚙️ Setup &amp; Integrations</button>
+    </nav>
+
+    <div class="drawer-footer">
+      <button id="btn-guest-preview" class="btn btn-outline btn-block">Test Guest Code View</button>
+    </div>
+  </aside>
+
+  <!-- Main Content Area -->
+  <main id="app-main" class="main-container">
+    <!-- VIEW 1: Modular Dashboard -->
+    <section id="view-dashboard" class="view active">
+      <div id="widget-grid" class="widget-grid">
+        
+        <!-- Visual Calendar Grid Widget -->
+        <article class="card widget-card" data-widget="calendar">
+          <div class="card-header cal-header widget-drag-handle" title="Drag to move widget">
+            <div class="cal-nav-group">
+              <span class="drag-grip admin-only" aria-hidden="true">⋮⋮</span>
+              <button id="btn-cal-prev" class="icon-btn btn-sm" title="Previous">◀</button>
+              <h3 id="cal-month-label">December 2026</h3>
+              <button id="btn-cal-next" class="icon-btn btn-sm" title="Next">▶</button>
+              <button id="btn-cal-today" class="btn btn-ghost btn-xs">Today</button>
+            </div>
+            <div class="cal-actions-group">
+              <div class="view-toggle" role="group" aria-label="Calendar View">
+                <button id="btn-view-month" class="btn btn-primary btn-xs">Month</button>
+                <button id="btn-view-week" class="btn btn-ghost btn-xs">Week</button>
+              </div>
+              <button id="btn-add-event" class="btn btn-primary btn-sm admin-only">+ Add Event</button>
+            </div>
+          </div>
+
+          <div class="cal-weekdays">
+            <div>Sun</div>
+            <div>Mon</div>
+            <div>Tue</div>
+            <div>Wed</div>
+            <div>Thu</div>
+            <div>Fri</div>
+            <div>Sat</div>
+          </div>
+          <div id="calendar-grid" class="calendar-grid"></div>
+          <div class="resize-handle resize-e admin-only" data-dir="e" title="Drag to resize width"></div>
+          <div class="resize-handle resize-s admin-only" data-dir="s" title="Drag to resize height"></div>
+          <div class="resize-handle resize-se admin-only" data-dir="se" title="Drag to resize both directions"></div>
+        </article>
+
+        <!-- Rolling Family Photo Gallery Widget -->
+        <article class="card widget-card" data-widget="photos">
+          <div class="card-header widget-drag-handle" title="Drag to move widget">
+            <div class="title-with-grip">
+              <span class="drag-grip admin-only" aria-hidden="true">⋮⋮</span>
+              <h3>Family Photo Gallery</h3>
+            </div>
+            <div class="header-right-tools">
+              <label for="photo-upload-input" class="btn btn-primary btn-xs admin-only" style="cursor:pointer;" title="Upload photos from device">+ Upload</label>
+              <input type="file" id="photo-upload-input" accept="image/*" multiple class="sr-only" />
+              <button id="btn-manage-photos" class="btn btn-ghost btn-xs admin-only" title="Manage Album">Manage</button>
+            </div>
+          </div>
+
+          <div id="gallery-stage" class="gallery-stage">
+            <img id="gallery-slide-img" class="gallery-slide-img hidden" alt="Family gallery photo" />
+            <div id="gallery-empty-state" class="gallery-empty">
+              <div style="font-size:2rem; margin-bottom:0.35rem;">📸</div>
+              <p class="subtitle">No photos uploaded yet.</p>
+              <label for="photo-upload-input" class="btn btn-outline btn-xs admin-only" style="margin-top:0.5rem; cursor:pointer;">Choose Photos to Upload</label>
+            </div>
+
+            <div id="gallery-overlay-bar" class="gallery-overlay-bar hidden">
+              <span id="gallery-counter" class="gallery-counter">1 / 1</span>
+              <div class="gallery-nav-btns">
+                <button id="btn-gallery-prev" class="gallery-ctrl-btn" title="Previous Photo">◀</button>
+                <button id="btn-gallery-toggle" class="gallery-ctrl-btn" title="Pause / Resume Slideshow">⏸</button>
+                <button id="btn-gallery-next" class="gallery-ctrl-btn" title="Next Photo">▶</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="resize-handle resize-e admin-only" data-dir="e" title="Drag to resize width"></div>
+          <div class="resize-handle resize-s admin-only" data-dir="s" title="Drag to resize height"></div>
+          <div class="resize-handle resize-se admin-only" data-dir="se" title="Drag to resize both directions"></div>
+        </article>
+
+        <!-- Interactive Whiteboard Widget -->
+        <article class="card widget-card" data-widget="whiteboard">
+          <div class="card-header widget-drag-handle" title="Drag to move widget">
+            <div class="title-with-grip">
+              <span class="drag-grip admin-only" aria-hidden="true">⋮⋮</span>
+              <h3>Family Whiteboard</h3>
+            </div>
+            <div class="wb-tools">
+              <button class="color-dot active" data-color="#1e293b" style="background:#1e293b" title="Charcoal"></button>
+              <button class="color-dot" data-color="#c2410c" style="background:#c2410c" title="Terracotta"></button>
+              <button class="color-dot" data-color="#15803d" style="background:#15803d" title="Forest"></button>
+              <button class="color-dot" data-color="#1d4ed8" style="background:#1d4ed8" title="Cobalt"></button>
+              <button id="btn-save-wb" class="btn btn-primary btn-xs">Save</button>
+              <button id="btn-clear-wb" class="btn btn-ghost btn-xs">Erase</button>
+            </div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="whiteboard-canvas" width="500" height="260"></canvas>
+          </div>
+          <p class="hint-text">Draw with touch or mouse. Tap Save to download a PNG snapshot, or Erase to clear.</p>
+          <div class="resize-handle resize-e admin-only" data-dir="e" title="Drag to resize width"></div>
+          <div class="resize-handle resize-s admin-only" data-dir="s" title="Drag to resize height"></div>
+          <div class="resize-handle resize-se admin-only" data-dir="se" title="Drag to resize both directions"></div>
+        </article>
+
+        <!-- Quick Notepad Widget -->
+        <article class="card widget-card" data-widget="notepad">
+          <div class="card-header widget-drag-handle" title="Drag to move widget">
+            <div class="title-with-grip">
+              <span class="drag-grip admin-only" aria-hidden="true">⋮⋮</span>
+              <h3>Quick Notepad</h3>
+            </div>
+            <div class="header-right-tools">
+              <button id="btn-clear-notepad" class="btn btn-ghost btn-xs admin-only">Clear</button>
+            </div>
+          </div>
+          <textarea id="notepad-area" class="notepad-textarea" placeholder="Jot down quick family notes, reminders, Wi-Fi info, or sitter instructions..."></textarea>
+          <div class="resize-handle resize-e admin-only" data-dir="e" title="Drag to resize width"></div>
+          <div class="resize-handle resize-s admin-only" data-dir="s" title="Drag to resize height"></div>
+          <div class="resize-handle resize-se admin-only" data-dir="se" title="Drag to resize both directions"></div>
+        </article>
+
+        <!-- Daily Chores Widget -->
+        <article class="card widget-card" data-widget="chores">
+          <div class="card-header widget-drag-handle" title="Drag to move widget">
+            <div class="title-with-grip">
+              <span class="drag-grip admin-only" aria-hidden="true">⋮⋮</span>
+              <h3>Daily Chores</h3>
+            </div>
+            <div class="header-right-tools">
+              <span id="chore-progress" class="badge">0/0</span>
+            </div>
+          </div>
+          <div class="inline-add admin-only">
+            <input type="text" id="input-chore" placeholder="Add a chore..." />
+            <button id="btn-add-chore" class="btn btn-primary btn-sm">Add</button>
+          </div>
+          <ul id="chore-list" class="check-list"></ul>
+          <div class="resize-handle resize-e admin-only" data-dir="e" title="Drag to resize width"></div>
+          <div class="resize-handle resize-s admin-only" data-dir="s" title="Drag to resize height"></div>
+          <div class="resize-handle resize-se admin-only" data-dir="se" title="Drag to resize both directions"></div>
+        </article>
+
+        <!-- Shared Grocery List Widget -->
+        <article class="card widget-card" data-widget="groceries">
+          <div class="card-header widget-drag-handle" title="Drag to move widget">
+            <div class="title-with-grip">
+              <span class="drag-grip admin-only" aria-hidden="true">⋮⋮</span>
+              <h3>Grocery &amp; Household List</h3>
+            </div>
+            <div class="header-right-tools">
+              <button id="btn-clear-groceries" class="btn btn-ghost btn-xs admin-only">Clear Checked</button>
+            </div>
+          </div>
+          <div class="inline-add admin-only">
+            <input type="text" id="input-grocery" placeholder="Add item..." />
+            <button id="btn-add-grocery" class="btn btn-primary btn-sm">Add</button>
+          </div>
+          <ul id="grocery-list" class="check-list"></ul>
+          <div class="resize-handle resize-e admin-only" data-dir="e" title="Drag to resize width"></div>
+          <div class="resize-handle resize-s admin-only" data-dir="s" title="Drag to resize height"></div>
+          <div class="resize-handle resize-se admin-only" data-dir="se" title="Drag to resize both directions"></div>
+        </article>
+
+      </div>
+    </section>
+
+    <!-- VIEW 2: Parents & Guardians -->
+    <section id="view-parents" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Parents &amp; Guardians</h2>
+          <p class="subtitle">Personal and work contact details, workplace info, and Google Maps directions.</p>
+        </div>
+        <button id="btn-add-parent" class="btn btn-primary admin-only">+ Create Parent Profile</button>
+      </div>
+      <div id="parents-grid" class="cards-grid"></div>
+    </section>
+
+    <!-- VIEW 3: Kid Profiles & Care Cards -->
+    <section id="view-kids" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Kid Profiles &amp; Care Cards</h2>
+          <p class="subtitle">Photos, birthdays, allergies, meals, and clothing/shoe sizes for family &amp; sitters.</p>
+        </div>
+        <button id="btn-add-kid" class="btn btn-primary admin-only">+ Create Child Profile</button>
+      </div>
+      <div id="kids-grid" class="cards-grid"></div>
+    </section>
+
+    <!-- VIEW 4: Dependents & Care Cards (Dogs/Pets, Parents/Elders, Siblings, etc.) -->
+    <section id="view-dependents" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Dependents &amp; Care Cards</h2>
+          <p class="subtitle">Care cards, medications, feeding routines, and vet/doctor info for dogs, elderly parents, siblings, or any dependent.</p>
+        </div>
+        <button id="btn-add-dependent" class="btn btn-primary admin-only">+ Create Dependent Profile</button>
+      </div>
+      <div id="dependents-grid" class="cards-grid"></div>
+    </section>
+
+    <!-- VIEW 5: Family & Emergency Contacts -->
+    <section id="view-contacts" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Family &amp; Emergency Contacts</h2>
+          <p class="subtitle">Important numbers and locations for relatives, doctors, schools, and emergency services.</p>
+        </div>
+        <button id="btn-add-contact" class="btn btn-primary admin-only">+ Add Contact</button>
+      </div>
+      <div id="contacts-grid" class="cards-grid"></div>
+    </section>
+
+    <!-- VIEW 6: Shared Family Circles -->
+    <section id="view-shared" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Shared Family Circles</h2>
+          <p class="subtitle">Share your read-only Guest Code with relatives or link another household's calendar.</p>
+        </div>
+      </div>
+      <div class="cards-grid">
+        <div class="card">
+          <h3>Your Household Guest Access Code</h3>
+          <p class="subtitle">Relatives enter this code once—no email or password required—to view shared events and claim registry gifts.</p>
+          <div class="code-box">
+            <span id="display-guest-code">DEMO2026</span>
+            <button id="btn-copy-code" class="btn btn-outline btn-sm">Copy Code</button>
+          </div>
+          <div class="form-row admin-only" style="margin-top:1rem;">
+            <input type="text" id="input-new-guest-code" placeholder="Set new guest code..." />
+            <button id="btn-update-guest-code" class="btn btn-primary btn-sm">Update Code</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Link Another Household Calendar</h3>
+          <p class="subtitle">Paste a relative's Household Share String to view their public events in your top switcher.</p>
+          <div class="stack-form">
+            <input type="text" id="input-circle-name" placeholder="Label (e.g., Extended Family)" />
+            <input type="text" id="input-circle-code" placeholder="Their Project ID or Share Code" />
+            <button id="btn-link-circle" class="btn btn-primary">Link Family Calendar</button>
+          </div>
+          <ul id="linked-circles-list" class="simple-list" style="margin-top:1rem;"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 7: Themes, Custom Wallpaper & Photo Screensaver -->
+    <section id="view-appearance" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Themes, Wallpaper &amp; Photo Screensaver</h2>
+          <p class="subtitle">Pick a built-in look, upload a background wallpaper, or configure the idle photo screensaver.</p>
+        </div>
+      </div>
+      <div class="cards-grid">
+        <div class="card">
+          <h3>Pre-Loaded Themes</h3>
+          <div class="theme-options">
+            <button class="theme-card" data-theme-choice="light">☀️ Hearth Light</button>
+            <button class="theme-card" data-theme-choice="dark">🌙 Midnight Slate</button>
+            <button class="theme-card" data-theme-choice="sage">🌿 Sage &amp; Linen</button>
+            <button class="theme-card" data-theme-choice="contrast">👁️ High Contrast</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Custom Wallpaper &amp; Accent</h3>
+          <div class="stack-form">
+            <label>Accent Color: <input type="color" id="input-accent-color" value="#c2410c" /></label>
+            <label>Upload Background Image: <input type="file" id="input-wallpaper" accept="image/*" /></label>
+            <button id="btn-reset-appearance" class="btn btn-outline btn-sm">Reset to Default Theme</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>🖼️ Idle Photo Screensaver</h3>
+          <p class="subtitle">Automatically turns your uploaded Family Photo Gallery into a full-screen digital photo frame after inactivity.</p>
+          <div class="stack-form">
+            <label class="form-label" for="select-screensaver-timeout">Start Screensaver After Idle Time</label>
+            <select id="select-screensaver-timeout">
+              <option value="0">Off (Manual Only)</option>
+              <option value="1">1 Minute</option>
+              <option value="2">2 Minutes</option>
+              <option value="5" selected>5 Minutes</option>
+              <option value="10">10 Minutes</option>
+              <option value="15">15 Minutes</option>
+            </select>
+
+            <label class="form-label" for="select-slide-interval">Photo Rotation Speed</label>
+            <select id="select-slide-interval">
+              <option value="5">Every 5 Seconds</option>
+              <option value="8" selected>Every 8 Seconds</option>
+              <option value="15">Every 15 Seconds</option>
+              <option value="30">Every 30 Seconds</option>
+            </select>
+
+            <button id="btn-test-screensaver" class="btn btn-primary btn-sm">Launch Screensaver Now</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 8: Setup & Integrations -->
+    <section id="view-settings" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Household Setup &amp; Integrations</h2>
+          <p class="subtitle">Connect your Cloud Database / Backend, Google Calendar, and optional AI Integration API key.</p>
+        </div>
+      </div>
+      <div class="cards-grid">
+        <div class="card">
+          <h3>Household Connection Status</h3>
+          <p id="connection-status-text" style="margin-top:0.4rem;">Currently running in <strong>Sandbox Demo Mode</strong>.</p>
+          <p class="subtitle" style="margin-top:0.5rem;">Supports any JSON-compatible Cloud Database / Backend-as-a-Service (such as Firebase, Supabase, Appwrite, or a self-hosted PocketBase instance) to sync your household across devices—or leave blank for local-only storage.</p>
+          <button id="btn-open-wizard" class="btn btn-primary" style="margin-top:0.85rem;">Launch Clean-Slate Setup Wizard</button>
+        </div>
+
+        <div class="card">
+          <h3>✨ Optional AI Integration</h3>
+          <p class="subtitle">Add your own AI API key in the setup wizard to unlock smart household helpers powered directly from your browser:</p>
+          <ul class="simple-list" style="margin-top:0.65rem; font-size:0.9rem;">
+            <li>📄 <strong>Event &amp; Flyer Extraction:</strong> Snap a photo or paste text from school newsletters, sports schedules, or party invites to turn them into calendar events automatically.</li>
+            <li>🍽️ <strong>Allergy-Aware Meal &amp; Grocery Ideas:</strong> Generate dinner plans and shopping list items tailored around your kids' and dependents' saved allergies and food preferences.</li>
+            <li>✅ <strong>Smart Note-to-Checklist:</strong> Convert messy Quick Notepad jots into organized daily chores or grocery items in one tap.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FULL-SCREEN IDLE PHOTO SCREENSAVER OVERLAY -->
+  <div id="screensaver-overlay" class="screensaver-overlay hidden" role="dialog" aria-label="Family Photo Screensaver">
+    <img id="screensaver-img" class="screensaver-img" alt="Screensaver photo" />
+    <div class="screensaver-hud">
+      <div id="screensaver-clock" class="screensaver-clock">12:00 PM</div>
+      <div id="screensaver-date" class="screensaver-date">Tuesday, December 15</div>
+      <div class="screensaver-hint">Tap anywhere to wake KinHearth</div>
+    </div>
+  </div>
+
+  <!-- MODAL: Manage Photo Gallery Album -->
+  <div id="modal-photos" class="modal hidden">
+    <div class="modal-card" style="max-width:620px;">
+      <div class="modal-header">
+        <h2>Manage Family Photo Album</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <p class="subtitle">Upload photos from your phone or computer. These photos roll in the dashboard widget and power the idle screensaver.</p>
+      <div style="display:flex; gap:0.5rem; margin-top:0.75rem; flex-wrap:wrap;">
+        <label for="photo-upload-input" class="btn btn-primary btn-sm" style="cursor:pointer;">+ Add More Photos</label>
+        <button id="btn-clear-all-photos" class="btn btn-ghost btn-sm">Clear All Photos</button>
+      </div>
+      <div id="photo-manager-grid" class="photo-manager-grid"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: Create / Edit Dependent Profile Card -->
+  <div id="modal-dependent" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="dependent-modal-title">Create Dependent Profile</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <div class="stack-form">
+        <div class="kid-photo-upload">
+          <img id="dependent-photo-preview" class="kid-avatar-lg hidden" alt="Dependent preview" />
+          <div id="dependent-photo-placeholder" class="kid-avatar-placeholder">🐾</div>
+          <div style="flex:1;">
+            <label class="form-label">Photo (Optional)</label>
+            <input type="file" id="dependent-photo-input" accept="image/*" />
+            <button type="button" id="btn-remove-dependent-photo" class="btn btn-ghost btn-xs hidden" style="margin-top:0.35rem;">Remove Photo</button>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="dependent-type">Dependent Type / Relationship</label>
+          <select id="dependent-type">
+            <option value="Pet / Dog">🐾 Pet / Dog</option>
+            <option value="Parent / Elder">🧓 Parent / Elder</option>
+            <option value="Sibling">🧑 Sibling</option>
+            <option value="Relative">🏡 Relative</option>
+            <option value="Other">💙 Other Dependent</option>
+          </select>
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="dependent-name">Dependent Name</label>
+          <input type="text" id="dependent-name" placeholder="e.g., Buddy, Grandma Rose, Brother Alex" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="dependent-birthday">Birthday or Adoption Date (Auto-calculates age)</label>
+          <input type="date" id="dependent-birthday" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="dependent-medical">Allergies, Medications &amp; Medical Notes</label>
+          <input type="text" id="dependent-medical" placeholder="e.g., Heartworm pill on 1st of month, penicillin allergy" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="dependent-diet">Meals, Feeding Schedule &amp; Dietary Restrictions</label>
+          <input type="text" id="dependent-diet" placeholder="e.g., 1 cup kibble at 7am &amp; 6pm, low-sodium diet" />
+          <label class="form-label" for="dependent-routine" style="margin-top:0.25rem;">Daily Care Routine &amp; Notes</label>
+          <input type="text" id="dependent-routine" placeholder="e.g., Evening walk, mobility support, crate at night" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="dependent-caregiver">Vet, Doctor, or Primary Caregiver Info</label>
+          <input type="text" id="dependent-caregiver" placeholder="e.g., Oak Street Vet — (555) 010-4444" />
+        </div>
+
+        <button id="btn-save-dependent" class="btn btn-primary">Save Dependent Profile</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Create / Edit Family & Emergency Contact Card -->
+  <div id="modal-contact" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="contact-modal-title">Add Contact</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <div class="stack-form">
+        <div class="form-section">
+          <label class="form-label" for="contact-name">Contact Name</label>
+          <input type="text" id="contact-name" placeholder="e.g., Grandparents, Pediatrician, Neighbor" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="contact-category">Category</label>
+          <select id="contact-category">
+            <option value="Family">Family</option>
+            <option value="Emergency">Emergency</option>
+            <option value="Medical">Medical</option>
+            <option value="School / Childcare">School / Childcare</option>
+            <option value="Pet Care">Pet Care</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="contact-phone">Phone Number</label>
+          <input type="tel" id="contact-phone" placeholder="e.g., (555) 010-0001" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="contact-address">Address or Google Maps Link (Optional)</label>
+          <input type="text" id="contact-address" placeholder="Street address or Maps URL" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="contact-note">Quick Note (Optional)</label>
+          <input type="text" id="contact-note" placeholder="e.g., Spare key holder, Nurse line ext. 4" />
+        </div>
+
+        <button id="btn-save-contact" class="btn btn-primary">Save Contact</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Create / Edit Parent Profile Card -->
+  <div id="modal-parent" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="parent-modal-title">Create Parent Profile</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <div class="stack-form">
+        <div class="kid-photo-upload">
+          <img id="parent-photo-preview" class="kid-avatar-lg hidden" alt="Parent preview" />
+          <div id="parent-photo-placeholder" class="kid-avatar-placeholder">👤</div>
+          <div style="flex:1;">
+            <label class="form-label">Parent Photo (Optional)</label>
+            <input type="file" id="parent-photo-input" accept="image/*" />
+            <button type="button" id="btn-remove-parent-photo" class="btn btn-ghost btn-xs hidden" style="margin-top:0.35rem;">Remove Photo</button>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="parent-name">Parent Name</label>
+          <input type="text" id="parent-name" placeholder="e.g., Parent A" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="parent-phone-personal">Phone Number (Personal)</label>
+          <input type="tel" id="parent-phone-personal" placeholder="e.g., (555) 010-1001" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="parent-phone-work">Phone Number (Work)</label>
+          <input type="tel" id="parent-phone-work" placeholder="e.g., (555) 010-2002" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="parent-work-name">Work Name</label>
+          <input type="text" id="parent-work-name" placeholder="e.g., Company / Organization Name" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="parent-work-address">Work Address (Auto-links to Google Maps)</label>
+          <input type="text" id="parent-work-address" placeholder="Street address or Google Maps link" />
+        </div>
+
+        <button id="btn-save-parent" class="btn btn-primary">Save Parent Profile</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Create / Edit Child Profile Card -->
+  <div id="modal-kid" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="kid-modal-title">Create Child Profile</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <div class="stack-form">
+        <div class="kid-photo-upload">
+          <img id="kid-photo-preview" class="kid-avatar-lg hidden" alt="Child preview" />
+          <div id="kid-photo-placeholder" class="kid-avatar-placeholder">🧸</div>
+          <div style="flex:1;">
+            <label class="form-label">Child Photo (Optional)</label>
+            <input type="file" id="kid-photo-input" accept="image/*" />
+            <button type="button" id="btn-remove-kid-photo" class="btn btn-ghost btn-xs hidden" style="margin-top:0.35rem;">Remove Photo</button>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="kid-name">Child Name</label>
+          <input type="text" id="kid-name" placeholder="e.g., Child A" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="kid-birthday">Birthday (Auto-calculates age)</label>
+          <input type="date" id="kid-birthday" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="kid-allergies">Allergies &amp; Medical Notes</label>
+          <input type="text" id="kid-allergies" placeholder="Leave blank if none" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="kid-favorites">Favorite Meals</label>
+          <input type="text" id="kid-favorites" placeholder="e.g., Pasta, sliced fruit, tacos" />
+          <label class="form-label" for="kid-dislikes" style="margin-top:0.25rem;">Foods Disliked</label>
+          <input type="text" id="kid-dislikes" placeholder="e.g., Mushrooms, spicy sauces" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="kid-clothing-size">Clothing Size</label>
+          <input type="text" id="kid-clothing-size" placeholder="e.g., 5T" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="kid-shoe-size">Shoe Size</label>
+          <input type="text" id="kid-shoe-size" placeholder="e.g., Kids 11" />
+        </div>
+
+        <button id="btn-save-kid" class="btn btn-primary">Save Child Profile</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Day Detail & Events Drawer -->
+  <div id="modal-day-detail" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="day-modal-title">Events for Selected Date</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <div id="day-modal-events" class="event-list"></div>
+      <div style="margin-top:1rem;">
+        <button id="btn-day-add-event" class="btn btn-primary btn-block admin-only">+ Add Event on This Day</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Clean-Slate Cloud Database Setup Wizard -->
+  <div id="modal-wizard" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Clean-Slate Household Setup</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <p class="subtitle">All demo items have been wiped. Paste your Cloud Database / Backend config JSON below to sync across devices, or leave blank for local-only mode.</p>
+      <div class="stack-form">
+        <label>1. Household Display Name</label>
+        <input type="text" id="wiz-household-name" placeholder="e.g., My Household" />
+
+        <label>2. Guest Access Code (For Extended Family)</label>
+        <input type="text" id="wiz-guest-code" placeholder="e.g., GUEST1234" />
+
+        <label>3. Cloud Database / Backend Config (JSON)</label>
+        <textarea id="wiz-firebase-config" rows="5" placeholder='{"provider": "firebase | supabase | custom", "url": "...", "apiKey": "..."}'></textarea>
+
+        <label>4. Optional: AI API Key (For AI Integration)</label>
+        <input type="password" id="wiz-gemini-key" placeholder="Paste your AI API key (e.g., AIzaSy...)" />
+
+        <div class="modal-actions">
+          <button id="btn-save-wizard" class="btn btn-primary">Save &amp; Launch Blank Household</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit Calendar Event -->
+  <div id="modal-event" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="event-modal-title">Add Calendar Event</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <div class="stack-form">
+        <div class="form-section">
+          <label class="form-label" for="ev-type">Event Type</label>
+          <select id="ev-type">
+            <option value="Dr. Appointment">🩺 Dr. Appointment</option>
+            <option value="Birthday Party">🎂 Birthday Party</option>
+            <option value="Family Get Together" selected>🏡 Family Get Together</option>
+            <option value="Dinner">🍽️ Dinner</option>
+            <option value="School / Sports / Activity">🎒 School / Sports / Activity</option>
+            <option value="Vet / Pet Care">🐾 Vet / Pet Care</option>
+            <option value="Travel / Vacation">✈️ Travel / Vacation</option>
+            <option value="Holiday / Celebration">🎉 Holiday / Celebration</option>
+            <option value="Miscellaneous">📌 Miscellaneous</option>
+          </select>
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="ev-title">Event Name</label>
+          <input type="text" id="ev-title" placeholder="e.g., Annual Checkup, Leo's 6th Birthday, Sunday Dinner" />
+          <label class="form-label" for="ev-date" style="margin-top:0.25rem;">Date &amp; Time</label>
+          <input type="date" id="ev-date" />
+          <input type="time" id="ev-time" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="ev-person">Related Parent, Child, Dependent, or Group</label>
+          <select id="ev-person"></select>
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="ev-location-name">Location Name (Optional)</label>
+          <input type="text" id="ev-location-name" placeholder="e.g., Children's Clinic, Grandma's House, Bistro Verde" />
+          <label class="form-label" for="ev-address" style="margin-top:0.25rem;">Address (Auto-links to Google Maps)</label>
+          <input type="text" id="ev-address" placeholder="Street address or Google Maps URL" />
+        </div>
+
+        <div class="form-section">
+          <label class="form-label" for="ev-link">Related Link (Optional)</label>
+          <input type="text" id="ev-link" placeholder="https://... (RSVP, invite, restaurant menu, or portal)" />
+          <label class="form-label" for="ev-notes" style="margin-top:0.25rem;">General Information</label>
+          <textarea id="ev-notes" rows="2" placeholder="Dress code, gate code, fasting instructions, what to bring..."></textarea>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="ev-shared" checked /> Share with Extended Family (Guest Code viewers)
+        </label>
+
+        <div id="ev-registry-section" class="form-section">
+          <label class="form-label" for="ev-registry">Optional Gift Registry / Wishlist Items (comma-separated)</label>
+          <input type="text" id="ev-registry" placeholder="Item 1, Item 2, Item 3" />
+        </div>
+
+        <button id="btn-save-event" class="btn btn-primary">Save Event</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Event Gift Registry Drawer -->
+  <div id="modal-registry" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="reg-modal-title">Event Gift Registry</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <p class="subtitle">Tap "Claim Gift" so other family members know not to buy duplicates.</p>
+      <ul id="registry-items-list" class="check-list"></ul>
+    </div>
+  </div>
+
+  <!-- MODAL: Widget Picker -->
+  <div id="modal-widgets" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Customize Dashboard Widgets</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <div class="stack-form">
+        <label class="checkbox-row"><input type="checkbox" class="widget-toggle" value="calendar" checked /> 📅 Calendar &amp; Registries</label>
+        <label class="checkbox-row"><input type="checkbox" class="widget-toggle" value="photos" checked /> 📸 Family Photo Gallery</label>
+        <label class="checkbox-row"><input type="checkbox" class="widget-toggle" value="whiteboard" checked /> ✏️ Interactive Whiteboard</label>
+        <label class="checkbox-row"><input type="checkbox" class="widget-toggle" value="notepad" checked /> 📝 Quick Notepad</label>
+        <label class="checkbox-row"><input type="checkbox" class="widget-toggle" value="chores" checked /> ✅ Daily Chores</label>
+        <label class="checkbox-row"><input type="checkbox" class="widget-toggle" value="groceries" checked /> 🛒 Grocery &amp; Household List</label>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Guest Code Login Simulation -->
+  <div id="modal-guest-login" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Extended Family Access</h2>
+        <button class="icon-btn close-modal">✕</button>
+      </div>
+      <p class="subtitle">Enter the household Guest Code to view shared events and claim registry items.</p>
+      <div class="stack-form">
+        <input type="text" id="guest-login-input" placeholder="Enter Guest Code (Demo: DEMO2026)" />
+        <button id="btn-submit-guest-code" class="btn btn-primary">Enter as Family Guest</button>
+        <button id="btn-restore-admin" class="btn btn-ghost btn-sm">Switch Back to Household Admin</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
