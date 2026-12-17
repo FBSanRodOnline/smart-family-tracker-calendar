@@ -1,4 +1,4 @@
-// KinHearth v1 — Sandbox Demo Mode + Clean-Slate Production Transition
+// KinHearth v1 — Sandbox Demo Mode + Clean-Slate Production Transition + Firebase & Google Calendar Sync
 const STORAGE_KEY = "kinhearth_live_v1";
 
 function createSamplePhotoSVG(title, subtitle, c1, c2) {
@@ -183,6 +183,7 @@ const BLANK_STATE = {
   householdName: "My Household",
   guestCode: "",
   cloudDbConfig: null,
+  googleClientId: "",
   aiApiKey: "",
   notepadText: "",
   widgetGrid: {},
@@ -217,6 +218,16 @@ let isGuestView = false;
 let activeCircle = "home";
 let activeEventForRegistry = null;
 
+// Firebase Cloud Sync State
+let firebaseDbRef = null;
+let firebaseConnected = false;
+let ignoreNextRemoteSnapshot = false;
+
+// Google Calendar API (GIS OAuth) State
+let gcalTokenClient = null;
+let gcalAccessToken = null;
+let gcalEvents = [];
+
 // Parent, Kid, Dependent, Contact & Event Modal State
 let editingParentId = null;
 let pendingParentPhoto = "";
@@ -239,6 +250,198 @@ let galleryTimerId = null;
 let idleTimerId = null;
 let screensaverClockId = null;
 let isScreensaverActive = false;
+
+// --- Firebase Realtime Database Integration ---
+function parseCloudConfig(raw) {
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return null;
+  }
+}
+
+function getHouseholdDbPath() {
+  const slug = (state.householdName || "default_household")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "") || "default_household";
+  return `kinhearth/households/${slug}`;
+}
+
+function updateConnectionStatusUI(message) {
+  const el = document.getElementById("connection-status-text");
+  if (el) el.innerHTML = message;
+}
+
+function initFirebaseSync(pullImmediately = true) {
+  if (isDemoMode || typeof firebase === "undefined") return false;
+
+  const cfg = parseCloudConfig(state.cloudDbConfig);
+  if (!cfg || !cfg.apiKey || !cfg.databaseURL) {
+    firebaseConnected = false;
+    firebaseDbRef = null;
+    updateConnectionStatusUI(
+      `Connected to <strong>${state.householdName}</strong> (Local-Only Live Mode).`
+    );
+    return false;
+  }
+
+  try {
+    if (!firebase.apps || firebase.apps.length === 0) {
+      firebase.initializeApp(cfg);
+    }
+    const db = firebase.database();
+    firebaseDbRef = db.ref(getHouseholdDbPath());
+    firebaseConnected = true;
+
+    updateConnectionStatusUI(
+      `Connected to <strong>${state.householdName}</strong> — <span style="color:#15803d;font-weight:600;">Firebase Live Sync Active</span>.`
+    );
+
+    if (pullImmediately) {
+      firebaseDbRef.off("value");
+      firebaseDbRef.on("value", (snapshot) => {
+        if (ignoreNextRemoteSnapshot) {
+          ignoreNextRemoteSnapshot = false;
+          return;
+        }
+        const remote = snapshot.val();
+        if (remote && typeof remote === "object") {
+          state = {
+            ...structuredClone(BLANK_STATE),
+            ...remote,
+            cloudDbConfig: state.cloudDbConfig,
+            googleClientId: state.googleClientId || remote.googleClientId || "",
+            aiApiKey: state.aiApiKey || remote.aiApiKey || ""
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          renderAll();
+        }
+      });
+    }
+    return true;
+  } catch (err) {
+    firebaseConnected = false;
+    updateConnectionStatusUI(
+      `Firebase connection failed for <strong>${state.householdName}</strong>. Check your JSON config.`
+    );
+    console.error("Firebase init error:", err);
+    return false;
+  }
+}
+
+function pushStateToFirebase() {
+  if (!firebaseConnected || !firebaseDbRef || isDemoMode) return;
+  try {
+    const payload = { ...state };
+    // Avoid storing raw config secrets redundantly in cloud tree if undesired
+    ignoreNextRemoteSnapshot = true;
+    firebaseDbRef.set(payload).catch((err) => {
+      ignoreNextRemoteSnapshot = false;
+      console.error("Firebase write error:", err);
+    });
+  } catch (err) {
+    ignoreNextRemoteSnapshot = false;
+    console.error("Firebase payload error:", err);
+  }
+}
+
+// --- Google Calendar API (Browser OAuth via GIS) ---
+function updateGcalStatusUI(msg) {
+  const el = document.getElementById("gcal-status-text");
+  if (el) el.innerHTML = msg;
+  const discBtn = document.getElementById("btn-disconnect-gcal");
+  if (discBtn) discBtn.classList.toggle("hidden", !gcalAccessToken);
+}
+
+function connectGoogleCalendar() {
+  const clientId = (state.googleClientId || "").trim();
+  if (!clientId) {
+    alert("Add your Google OAuth 2.0 Web Client ID in the Setup Wizard first.");
+    return;
+  }
+  if (typeof google === "undefined" || !google.accounts || !google.accounts.oauth2) {
+    alert("Google Identity Services library is still loading. Please try again in a second.");
+    return;
+  }
+
+  gcalTokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: clientId,
+    scope: "https://www.googleapis.com/auth/calendar.readonly",
+    callback: async (tokenResponse) => {
+      if (tokenResponse.error) {
+        updateGcalStatusUI("Google Calendar authorization failed or was canceled.");
+        return;
+      }
+      gcalAccessToken = tokenResponse.access_token;
+      updateGcalStatusUI('<span style="color:#15803d;font-weight:600;">Connected to Google Calendar.</span> Syncing events...');
+      await fetchGoogleCalendarEvents();
+    }
+  });
+
+  gcalTokenClient.requestAccessToken({ prompt: "consent" });
+}
+
+async function fetchGoogleCalendarEvents() {
+  if (!gcalAccessToken) {
+    alert("Connect your Google Calendar first.");
+    return;
+  }
+
+  try {
+    const timeMin = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const timeMax = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString();
+    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&maxResults=250`;
+
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${gcalAccessToken}` }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    gcalEvents = (data.items || []).map(item => {
+      const startDateTime = item.start?.dateTime || item.start?.date || "";
+      const dateISO = startDateTime.slice(0, 10);
+      const timeStr = item.start?.dateTime
+        ? new Date(item.start.dateTime).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+        : "";
+      return {
+        id: "gcal_" + item.id,
+        type: "Google Calendar",
+        title: `📅 ${item.summary || "(No Title)"}`,
+        date: dateISO,
+        time: timeStr,
+        person: "Google",
+        category: "Family",
+        locationName: item.location || "",
+        address: item.location || "",
+        link: item.htmlLink || "",
+        notes: item.description || "",
+        shared: true,
+        registry: [],
+        fromGoogle: true
+      };
+    });
+
+    updateGcalStatusUI(`<span style="color:#15803d;font-weight:600;">Synced ${gcalEvents.length} events</span> from Google Calendar.`);
+    renderCalendar();
+  } catch (err) {
+    console.error("Google Calendar fetch error:", err);
+    updateGcalStatusUI("Could not load Google Calendar events. Try reconnecting.");
+  }
+}
+
+function disconnectGoogleCalendar() {
+  if (gcalAccessToken && typeof google !== "undefined" && google.accounts?.oauth2) {
+    google.accounts.oauth2.revoke(gcalAccessToken, () => {});
+  }
+  gcalAccessToken = null;
+  gcalEvents = [];
+  updateGcalStatusUI("Disconnected from Google Calendar.");
+  renderCalendar();
+}
 
 // --- Helpers ---
 function toISODate(dateObj) {
@@ -264,6 +467,8 @@ function normalizeExternalUrl(rawUrl) {
 
 function getEventTypeIcon(type) {
   switch (type) {
+    case "Google Calendar":
+      return "📅";
     case "Dr. Appointment":
       return "🩺";
     case "Birthday Party":
@@ -337,7 +542,8 @@ function formatBirthdayAndAge(birthdayISO) {
 
 function getActiveEvents() {
   if (activeCircle === "home") {
-    return isGuestView ? state.events.filter(e => e.shared) : state.events;
+    const base = isGuestView ? state.events.filter(e => e.shared) : state.events;
+    return isGuestView ? base : [...base, ...gcalEvents];
   }
   const circle = state.linkedCircles.find(c => c.id === activeCircle);
   return circle ? circle.events : [];
@@ -605,13 +811,11 @@ function applyWidgetGrid() {
     });
   }
 
-  // Reorder DOM elements to match saved widgetOrder
   state.widgetOrder.forEach(key => {
     const card = container.querySelector(`[data-widget="${key}"]`);
     if (card) container.appendChild(card);
   });
 
-  // Apply column & row spans (neighbors reflow automatically via CSS Grid dense)
   container.querySelectorAll(".widget-card").forEach(card => {
     const key = card.dataset.widget;
     const saved = state.widgetGrid[key] || DEFAULT_WIDGET_GRID[key] || { cols: 4, rows: 2 };
@@ -646,7 +850,6 @@ function findBestGridInsertReference(container, draggedCard, pointerX, pointerY)
 
   if (siblings.length === 0) return null;
 
-  // Find the card whose bounding box is closest to the pointer, or immediately follows it in reading order
   let closestCard = null;
   let closestDist = Infinity;
 
@@ -671,7 +874,6 @@ function findBestGridInsertReference(container, draggedCard, pointerX, pointerY)
   if (isAboveRow) return closestCard;
   if (isBelowRow) return closestCard.nextSibling;
 
-  // Same horizontal band: place before if pointer is on left half, after if on right half
   const isBeforeHorizontal = pointerX < rect.left + rect.width / 2;
   return isBeforeHorizontal ? closestCard : closestCard.nextSibling;
 }
@@ -681,7 +883,6 @@ function initGridInteractions() {
   if (!container) return;
 
   container.querySelectorAll(".widget-card").forEach(card => {
-    // 1. Smooth live drag-to-move anywhere in the grid (shifts neighbors automatically)
     const dragHandle = card.querySelector(".widget-drag-handle");
     if (dragHandle) {
       dragHandle.addEventListener("pointerdown", (e) => {
@@ -694,7 +895,7 @@ function initGridInteractions() {
 
         const onPointerMove = (moveEvt) => {
           const now = Date.now();
-          if (now - lastMoveTime < 70) return; // Throttle DOM reflow for smooth visual shifts
+          if (now - lastMoveTime < 70) return;
           lastMoveTime = now;
 
           const insertBeforeNode = findBestGridInsertReference(
@@ -721,8 +922,6 @@ function initGridInteractions() {
       });
     }
 
-    // 2. Drag-to-resize horizontally (e), vertically (s), or diagonally (se)
-    // Neighboring cards automatically adjust and pack around the resized card
     card.querySelectorAll(".resize-handle").forEach(handle => {
       handle.addEventListener("pointerdown", (e) => {
         if (isGuestView || window.innerWidth <= 900) return;
@@ -788,6 +987,7 @@ function init() {
     if (!state.dependents) state.dependents = [];
     if (!state.contacts) state.contacts = [];
     if (typeof state.notepadText !== "string") state.notepadText = "";
+    if (typeof state.googleClientId !== "string") state.googleClientId = "";
     if (state.firebaseConfig && !state.cloudDbConfig) {
       state.cloudDbConfig = state.firebaseConfig;
       delete state.firebaseConfig;
@@ -798,9 +998,7 @@ function init() {
     }
     isDemoMode = false;
     document.getElementById("demo-banner").classList.add("hidden");
-    const modeLabel = state.cloudDbConfig ? "Cloud Database Sync Configured" : "Local-Only Live Mode";
-    document.getElementById("connection-status-text").innerHTML =
-      `Connected to <strong>${state.householdName}</strong> (${modeLabel}).`;
+    initFirebaseSync(true);
   } else {
     state = structuredClone(DEMO_SEED);
     isDemoMode = true;
@@ -816,6 +1014,7 @@ function init() {
 function saveState() {
   if (!isDemoMode) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    pushStateToFirebase();
   }
 }
 
@@ -826,6 +1025,9 @@ function exitDemoAndLaunchWizard() {
   isGuestView = false;
   activeCircle = "home";
   currentPhotoIndex = 0;
+  firebaseConnected = false;
+  firebaseDbRef = null;
+  gcalEvents = [];
   localStorage.removeItem(STORAGE_KEY);
 
   const canvas = document.getElementById("whiteboard-canvas");
@@ -884,7 +1086,6 @@ function renderCalendarSwitcher() {
   });
 }
 
-// Populate Add/Edit Event Dropdown with Whole Family, Individual Parents, Children, and Dependents
 function populateEventPersonDropdown() {
   const select = document.getElementById("ev-person");
   select.innerHTML = `
@@ -948,7 +1149,6 @@ function openEventModal(eventToEdit = null, defaultDateISO = null) {
   document.getElementById("modal-event").classList.remove("hidden");
 }
 
-// --- Visual Calendar Grid Rendering (Month & Week Modes) ---
 function renderCalendar() {
   const grid = document.getElementById("calendar-grid");
   const label = document.getElementById("cal-month-label");
@@ -1012,8 +1212,8 @@ function renderCalendar() {
       const pill = document.createElement("div");
       pill.className = "cal-pill";
       pill.dataset.category = getEventCategory(ev);
-      const typeIcon = ev.type ? `${getEventTypeIcon(ev.type)} ` : (ev.registry && ev.registry.length > 0 ? "🎁 " : "");
-      const whoTag = ev.person && ev.person !== "Family" ? ` (${ev.person})` : "";
+      const typeIcon = ev.fromGoogle ? "" : (ev.type ? `${getEventTypeIcon(ev.type)} ` : (ev.registry && ev.registry.length > 0 ? "🎁 " : ""));
+      const whoTag = !ev.fromGoogle && ev.person && ev.person !== "Family" ? ` (${ev.person})` : "";
       pill.textContent = `${typeIcon}${ev.time ? ev.time + " " : ""}${ev.title}${whoTag}`;
       cell.appendChild(pill);
     });
@@ -1059,7 +1259,9 @@ function openDayDetailModal(isoDate, dateObj) {
       row.style.alignItems = "stretch";
       row.style.gap = "0.5rem";
 
-      const typeLabel = ev.type ? `${getEventTypeIcon(ev.type)} ${ev.type}` : "📌 Event";
+      const typeLabel = ev.fromGoogle
+        ? "📅 Google Calendar (Synced)"
+        : (ev.type ? `${getEventTypeIcon(ev.type)} ${ev.type}` : "📌 Event");
 
       const locationHtml = (ev.locationName || ev.address)
         ? `<div style="font-size:0.85rem;">
@@ -1083,7 +1285,7 @@ function openDayDetailModal(isoDate, dateObj) {
         actionLinks.push(`<button class="btn btn-outline btn-xs" data-open-reg="${ev.id}">🎁 Registry (${ev.registry.length})</button>`);
       }
 
-      const adminControlsHtml = (!isGuestView && activeCircle === "home")
+      const adminControlsHtml = (!isGuestView && activeCircle === "home" && !ev.fromGoogle)
         ? `<div style="display:flex; gap:0.35rem;">
              <button class="btn btn-outline btn-xs" data-edit-event="${ev.id}">Edit</button>
              <button class="btn btn-ghost btn-xs" data-delete-event="${ev.id}">Delete</button>
@@ -1435,7 +1637,7 @@ function renderKids() {
   });
 }
 
-// --- Dependent Profile Cards & Modal Form (Dogs/Pets, Elderly Parents, Siblings, etc.) ---
+// --- Dependent Profile Cards & Modal Form ---
 function updateDependentPhotoPreview(photoDataUrl) {
   const img = document.getElementById("dependent-photo-preview");
   const placeholder = document.getElementById("dependent-photo-placeholder");
@@ -1614,7 +1816,7 @@ function renderLinkedCircles() {
   ul.innerHTML = state.linkedCircles.map(c => `<li>🔗 <strong>${c.name}</strong></li>`).join("");
 }
 
-// --- HTML5 Interactive Whiteboard (Manual Save to Gallery/Downloads + Erase) ---
+// --- HTML5 Interactive Whiteboard ---
 function initWhiteboard() {
   const canvas = document.getElementById("whiteboard-canvas");
   const ctx = canvas.getContext("2d");
@@ -1715,7 +1917,6 @@ function bindUIEvents() {
     });
   });
 
-  // Fullscreen toggle
   document.getElementById("btn-fullscreen").addEventListener("click", () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().catch(() => {});
@@ -1724,13 +1925,33 @@ function bindUIEvents() {
     }
   });
 
-  // Reset Non-Overlapping Grid Layout
   document.getElementById("btn-reset-layout").addEventListener("click", () => {
     state.widgetGrid = {};
     state.widgetOrder = [...DEFAULT_WIDGET_ORDER];
     saveState();
     applyWidgetGrid();
   });
+
+  // Cloud & Google Calendar Integration Buttons
+  const btnForceSync = document.getElementById("btn-force-cloud-sync");
+  if (btnForceSync) {
+    btnForceSync.addEventListener("click", () => {
+      if (initFirebaseSync(true)) {
+        pushStateToFirebase();
+      } else {
+        alert("Add a valid Firebase Web Config JSON (including apiKey and databaseURL) in the Setup Wizard first.");
+      }
+    });
+  }
+
+  const btnConnectGcal = document.getElementById("btn-connect-gcal");
+  if (btnConnectGcal) btnConnectGcal.addEventListener("click", connectGoogleCalendar);
+
+  const btnSyncGcal = document.getElementById("btn-sync-gcal");
+  if (btnSyncGcal) btnSyncGcal.addEventListener("click", fetchGoogleCalendarEvents);
+
+  const btnDisconnectGcal = document.getElementById("btn-disconnect-gcal");
+  if (btnDisconnectGcal) btnDisconnectGcal.addEventListener("click", disconnectGoogleCalendar);
 
   // Photo Gallery & Idle Screensaver Controls
   document.getElementById("photo-upload-input").addEventListener("change", async (e) => {
@@ -1828,23 +2049,38 @@ function bindUIEvents() {
 
   // Exit Demo & Open Clean-Slate Wizard
   document.getElementById("btn-exit-demo").addEventListener("click", exitDemoAndLaunchWizard);
-  document.getElementById("btn-open-wizard").addEventListener("click", exitDemoAndLaunchWizard);
+  document.getElementById("btn-open-wizard").addEventListener("click", () => {
+    document.getElementById("wiz-household-name").value = state.householdName || "";
+    document.getElementById("wiz-guest-code").value = state.guestCode || "";
+    document.getElementById("wiz-firebase-config").value = state.cloudDbConfig
+      ? (typeof state.cloudDbConfig === "string" ? state.cloudDbConfig : JSON.stringify(state.cloudDbConfig, null, 2))
+      : "";
+    const gcalInput = document.getElementById("wiz-google-client-id");
+    if (gcalInput) gcalInput.value = state.googleClientId || "";
+    document.getElementById("wiz-gemini-key").value = state.aiApiKey || "";
+    document.getElementById("modal-wizard").classList.remove("hidden");
+  });
 
   document.getElementById("btn-save-wizard").addEventListener("click", () => {
     const name = document.getElementById("wiz-household-name").value.trim() || "My Household";
     const code = document.getElementById("wiz-guest-code").value.trim().toUpperCase() || "GUEST1234";
     const rawConfig = document.getElementById("wiz-firebase-config").value.trim();
+    const gcalClientIdEl = document.getElementById("wiz-google-client-id");
 
     state.householdName = name;
     state.guestCode = code;
     state.cloudDbConfig = rawConfig || null;
+    state.googleClientId = gcalClientIdEl ? gcalClientIdEl.value.trim() : "";
     state.aiApiKey = document.getElementById("wiz-gemini-key").value.trim();
 
-    saveState();
+    isDemoMode = false;
+    document.getElementById("demo-banner").classList.add("hidden");
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+
     document.getElementById("modal-wizard").classList.add("hidden");
-    const modeLabel = state.cloudDbConfig ? "Cloud Database Sync Configured" : "Local-Only Live Mode";
-    document.getElementById("connection-status-text").innerHTML =
-      `Connected to <strong>${state.householdName}</strong> (${modeLabel}).`;
+    if (initFirebaseSync(true)) {
+      pushStateToFirebase();
+    }
     renderAll();
   });
 
@@ -1935,7 +2171,7 @@ function bindUIEvents() {
     renderGroceries();
   });
 
-  // Parent Profile Modal Handlers (Create, Edit, Photo Upload)
+  // Parent Profile Modal Handlers
   document.getElementById("btn-add-parent").addEventListener("click", () => openParentModal(null));
 
   document.getElementById("parent-photo-input").addEventListener("change", async (e) => {
@@ -1978,7 +2214,7 @@ function bindUIEvents() {
     renderParents();
   });
 
-  // Child Profile Modal Handlers (Create, Edit, Photo Upload)
+  // Child Profile Modal Handlers
   document.getElementById("btn-add-kid").addEventListener("click", () => openKidModal(null));
 
   document.getElementById("kid-photo-input").addEventListener("change", async (e) => {
@@ -2021,7 +2257,7 @@ function bindUIEvents() {
     renderKids();
   });
 
-  // Dependent Profile Modal Handlers (Create, Edit, Photo Upload, Dynamic Icon)
+  // Dependent Profile Modal Handlers
   document.getElementById("btn-add-dependent").addEventListener("click", () => openDependentModal(null));
 
   document.getElementById("dependent-type").addEventListener("change", () => {
@@ -2072,7 +2308,7 @@ function bindUIEvents() {
     renderDependents();
   });
 
-  // Family & Emergency Contact Modal Handlers (Create & Edit)
+  // Family & Emergency Contact Modal Handlers
   document.getElementById("btn-add-contact").addEventListener("click", () => openContactModal(null));
 
   document.getElementById("btn-save-contact").addEventListener("click", () => {

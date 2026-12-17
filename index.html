@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>KinHearth — Family Command Center</title>
   <link rel="stylesheet" href="style.css" />
+  <!-- Google Identity Services (for Google Calendar OAuth in browser) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <!-- Sandbox Demo Banner -->
@@ -371,15 +373,28 @@
       <div class="section-header">
         <div>
           <h2>Household Setup &amp; Integrations</h2>
-          <p class="subtitle">Connect your Cloud Database / Backend, Google Calendar, and optional AI Integration API key.</p>
+          <p class="subtitle">Connect your Firebase Realtime Database, Google Calendar API, and optional AI Integration API key.</p>
         </div>
       </div>
       <div class="cards-grid">
         <div class="card">
-          <h3>Household Connection Status</h3>
+          <h3>Firebase Cloud Sync Status</h3>
           <p id="connection-status-text" style="margin-top:0.4rem;">Currently running in <strong>Sandbox Demo Mode</strong>.</p>
-          <p class="subtitle" style="margin-top:0.5rem;">Supports any JSON-compatible Cloud Database / Backend-as-a-Service (such as Firebase, Supabase, Appwrite, or a self-hosted PocketBase instance) to sync your household across devices—or leave blank for local-only storage.</p>
-          <button id="btn-open-wizard" class="btn btn-primary" style="margin-top:0.85rem;">Launch Clean-Slate Setup Wizard</button>
+          <p class="subtitle" style="margin-top:0.5rem;">Paste your Firebase web config JSON in the setup wizard to sync events, chores, groceries, profiles, and notes in real time across your home display and phones—or leave blank for local-only storage.</p>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.85rem;">
+            <button id="btn-open-wizard" class="btn btn-primary">Launch Clean-Slate Setup Wizard</button>
+            <button id="btn-force-cloud-sync" class="btn btn-outline btn-sm admin-only">Sync Now</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>📅 Google Calendar Sync</h3>
+          <p id="gcal-status-text" class="subtitle" style="margin-top:0.4rem;">Not connected. Add your Google OAuth 2.0 Web Client ID in the setup wizard, then connect below.</p>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.85rem;">
+            <button id="btn-connect-gcal" class="btn btn-primary btn-sm admin-only">Connect Google Calendar</button>
+            <button id="btn-sync-gcal" class="btn btn-outline btn-sm admin-only">Pull Latest Events</button>
+            <button id="btn-disconnect-gcal" class="btn btn-ghost btn-sm admin-only hidden">Disconnect</button>
+          </div>
         </div>
 
         <div class="card">
@@ -651,7 +666,7 @@
         <h2>Clean-Slate Household Setup</h2>
         <button class="icon-btn close-modal">✕</button>
       </div>
-      <p class="subtitle">All demo items have been wiped. Paste your Cloud Database / Backend config JSON below to sync across devices, or leave blank for local-only mode.</p>
+      <p class="subtitle">All demo items have been wiped. Paste your Firebase Web Config JSON to sync across devices, and optionally add a Google OAuth Client ID for Google Calendar sync.</p>
       <div class="stack-form">
         <label>1. Household Display Name</label>
         <input type="text" id="wiz-household-name" placeholder="e.g., My Household" />
@@ -659,10 +674,13 @@
         <label>2. Guest Access Code (For Extended Family)</label>
         <input type="text" id="wiz-guest-code" placeholder="e.g., GUEST1234" />
 
-        <label>3. Cloud Database / Backend Config (JSON)</label>
-        <textarea id="wiz-firebase-config" rows="5" placeholder='{"provider": "firebase | supabase | custom", "url": "...", "apiKey": "..."}'></textarea>
+        <label>3. Firebase Web Config (JSON)</label>
+        <textarea id="wiz-firebase-config" rows="5" placeholder='{"apiKey": "...", "authDomain": "...", "databaseURL": "...", "projectId": "..."}'></textarea>
 
-        <label>4. Optional: AI API Key (For AI Integration)</label>
+        <label>4. Optional: Google OAuth Web Client ID (For Google Calendar API)</label>
+        <input type="text" id="wiz-google-client-id" placeholder="e.g., 123456789-abc.apps.googleusercontent.com" />
+
+        <label>5. Optional: AI API Key (For AI Integration)</label>
         <input type="password" id="wiz-gemini-key" placeholder="Paste your AI API key (e.g., AIzaSy...)" />
 
         <div class="modal-actions">
@@ -781,6 +799,10 @@
       </div>
     </div>
   </div>
+
+  <!-- Firebase Web SDK (Compat CDN for simple drop-in Realtime Database sync) -->
+  <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-database-compat.js"></script>
 
   <script src="app.js"></script>
 </body>
