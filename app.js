@@ -1,4 +1,4 @@
-// KinHearth v1 — Sandbox Demo Mode + Clean-Slate Production Transition + Firebase & Google Calendar Sync
+// KinHearth v1 — Sandbox Demo Mode + Clean-Slate Production + Firebase Auth/DB & Google Calendar Sync
 const STORAGE_KEY = "kinhearth_live_v1";
 
 function createSamplePhotoSVG(title, subtitle, c1, c2) {
@@ -21,6 +21,7 @@ function createSamplePhotoSVG(title, subtitle, c1, c2) {
 // Strictly fictional placeholder data isolated to Demo Mode
 const DEMO_SEED = {
   householdName: "The Miller Family",
+  adminEmails: [],
   guestCode: "DEMO2026",
   notepadText: "Welcome to KinHearth! Use this space for quick reminders, dinner plans, or sitter notes.",
   widgetGrid: {},
@@ -54,7 +55,7 @@ const DEMO_SEED = {
       notes: "Pizza and cake provided. Bring socks for the indoor play zone.",
       shared: true,
       registry: [
-        { item: "Building Block Set", claimedBy: "Relative A" },
+        { item: "https://example.com/building-block-set", claimedBy: "Relative A" },
         { item: "Tabletop Art Easel", claimedBy: null },
         { item: "Winter Boots (Sample Size)", claimedBy: null }
       ]
@@ -178,9 +179,10 @@ const DEMO_SEED = {
   ]
 };
 
-// Blank slate template used after exiting Demo Mode
+// Blank slate template used after exiting Demo Mode / clean-slate reset
 const BLANK_STATE = {
   householdName: "My Household",
+  adminEmails: [],
   guestCode: "",
   cloudDbConfig: null,
   googleClientId: "",
@@ -218,10 +220,12 @@ let isGuestView = false;
 let activeCircle = "home";
 let activeEventForRegistry = null;
 
-// Firebase Cloud Sync State
+// Firebase Cloud Sync & Admin Auth State
 let firebaseDbRef = null;
 let firebaseConnected = false;
 let ignoreNextRemoteSnapshot = false;
+let currentAuthUser = null;
+let authListenerBound = false;
 
 // Google Calendar API (GIS OAuth) State
 let gcalTokenClient = null;
@@ -250,6 +254,94 @@ let galleryTimerId = null;
 let idleTimerId = null;
 let screensaverClockId = null;
 let isScreensaverActive = false;
+
+// --- Admin Email Allowlist & Auth Helpers ---
+function normalizeAdminEmails(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map(e => String(e).trim().toLowerCase()).filter(Boolean);
+  }
+  if (typeof raw === "string") {
+    return raw.split(",").map(e => e.trim().toLowerCase()).filter(Boolean);
+  }
+  return [];
+}
+
+function isApprovedAdminUser() {
+  if (isDemoMode) return true;
+  const allowlist = normalizeAdminEmails(state?.adminEmails);
+  if (allowlist.length === 0) return true; // Local/unrestricted until admin emails are added
+  if (!currentAuthUser || !currentAuthUser.email) return false;
+  return allowlist.includes(currentAuthUser.email.trim().toLowerCase());
+}
+
+function isReadOnlyMode() {
+  return isGuestView || (!isDemoMode && !isApprovedAdminUser());
+}
+
+function updateAdminAuthUI() {
+  const statusEl = document.getElementById("admin-auth-status");
+  const signInBtn = document.getElementById("btn-admin-signin");
+  const signOutBtn = document.getElementById("btn-admin-signout");
+  if (!statusEl || !signInBtn || !signOutBtn) return;
+
+  const allowlist = normalizeAdminEmails(state?.adminEmails);
+  if (currentAuthUser && currentAuthUser.email) {
+    const approved = allowlist.length === 0 || allowlist.includes(currentAuthUser.email.toLowerCase());
+    statusEl.innerHTML = approved
+      ? `Signed in as <strong>${currentAuthUser.email}</strong> (<span style="color:#15803d;font-weight:600;">Approved Admin</span>).`
+      : `Signed in as <strong>${currentAuthUser.email}</strong> (<span style="color:#b91c1c;font-weight:600;">View-Only — Not in Admin List</span>).`;
+    signInBtn.classList.add("hidden");
+    signOutBtn.classList.remove("hidden");
+  } else {
+    statusEl.innerHTML = allowlist.length > 0
+      ? `Not signed in. Only approved admin emails (${allowlist.join(", ")}) can edit.`
+      : `Not signed in. Add admin emails in the Setup Wizard and sign in with Google to lock editing to you and your wife.`;
+    signInBtn.classList.remove("hidden");
+    signOutBtn.classList.add("hidden");
+  }
+}
+
+function signInAdminWithGoogle() {
+  if (typeof firebase === "undefined" || !firebase.auth || !firebase.apps || firebase.apps.length === 0) {
+    alert("Configure and save your Firebase Web Config JSON in the Setup Wizard first.");
+    return;
+  }
+  const provider = new firebase.auth.GoogleAuthProvider();
+  firebase.auth().signInWithPopup(provider).catch((err) => {
+    console.error("Admin sign-in error:", err);
+    alert("Google Sign-In failed. Ensure Google sign-in is enabled under Firebase Authentication.");
+  });
+}
+
+function signOutAdmin() {
+  if (typeof firebase !== "undefined" && firebase.auth && firebase.apps && firebase.apps.length > 0) {
+    firebase.auth().signOut().catch((err) => console.error("Sign-out error:", err));
+  }
+  currentAuthUser = null;
+  updateAdminAuthUI();
+  renderAll();
+}
+
+// --- Guest Share Link Helper ---
+function getGuestCodeFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("guest");
+    if (q) return q.trim().toUpperCase();
+    if (window.location.hash && window.location.hash.includes("guest=")) {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const h = hashParams.get("guest");
+      if (h) return h.trim().toUpperCase();
+    }
+  } catch (_) {}
+  return "";
+}
+
+function buildGuestShareUrl() {
+  const code = (state.guestCode || "").trim().toUpperCase();
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return code ? `${base}?guest=${encodeURIComponent(code)}` : base;
+}
 
 // --- Firebase Realtime Database Integration ---
 function parseCloudConfig(raw) {
@@ -292,6 +384,16 @@ function initFirebaseSync(pullImmediately = true) {
     if (!firebase.apps || firebase.apps.length === 0) {
       firebase.initializeApp(cfg);
     }
+
+    if (firebase.auth && !authListenerBound) {
+      authListenerBound = true;
+      firebase.auth().onAuthStateChanged((user) => {
+        currentAuthUser = user || null;
+        updateAdminAuthUI();
+        renderAll();
+      });
+    }
+
     const db = firebase.database();
     firebaseDbRef = db.ref(getHouseholdDbPath());
     firebaseConnected = true;
@@ -333,10 +435,9 @@ function initFirebaseSync(pullImmediately = true) {
 }
 
 function pushStateToFirebase() {
-  if (!firebaseConnected || !firebaseDbRef || isDemoMode) return;
+  if (!firebaseConnected || !firebaseDbRef || isDemoMode || isReadOnlyMode()) return;
   try {
     const payload = { ...state };
-    // Avoid storing raw config secrets redundantly in cloud tree if undesired
     ignoreNextRemoteSnapshot = true;
     firebaseDbRef.set(payload).catch((err) => {
       ignoreNextRemoteSnapshot = false;
@@ -463,6 +564,15 @@ function normalizeExternalUrl(rawUrl) {
   const trimmed = rawUrl.trim();
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   return `https://${trimmed}`;
+}
+
+function formatLinkifiableText(text) {
+  if (!text) return "";
+  const urlPattern = /(https?:\/\/[^\s]+|www\.[^\s]+)/gi;
+  return text.replace(urlPattern, (match) => {
+    const href = normalizeExternalUrl(match);
+    return `<a class="parent-link" href="${href}" target="_blank" rel="noopener noreferrer">${match}</a>`;
+  });
 }
 
 function getEventTypeIcon(type) {
@@ -666,6 +776,7 @@ function renderPhotoManagerModal() {
 
   grid.querySelectorAll("[data-delete-photo]").forEach(btn => {
     btn.addEventListener("click", () => {
+      if (isReadOnlyMode()) return;
       state.photos = getGalleryPhotos().filter(item => item.id !== btn.dataset.deletePhoto);
       saveState();
       renderPhotoGallery();
@@ -675,7 +786,7 @@ function renderPhotoManagerModal() {
 }
 
 async function handleBatchPhotoUpload(fileList) {
-  if (!fileList || fileList.length === 0) return;
+  if (isReadOnlyMode() || !fileList || fileList.length === 0) return;
   if (!Array.isArray(state.photos)) state.photos = [];
 
   const files = Array.from(fileList).filter(f => f.type.startsWith("image/"));
@@ -886,7 +997,7 @@ function initGridInteractions() {
     const dragHandle = card.querySelector(".widget-drag-handle");
     if (dragHandle) {
       dragHandle.addEventListener("pointerdown", (e) => {
-        if (isGuestView || window.innerWidth <= 900) return;
+        if (isReadOnlyMode() || window.innerWidth <= 900) return;
         if (e.target.closest("button, label, input, select, textarea, a")) return;
 
         e.preventDefault();
@@ -924,7 +1035,7 @@ function initGridInteractions() {
 
     card.querySelectorAll(".resize-handle").forEach(handle => {
       handle.addEventListener("pointerdown", (e) => {
-        if (isGuestView || window.innerWidth <= 900) return;
+        if (isReadOnlyMode() || window.innerWidth <= 900) return;
 
         e.preventDefault();
         e.stopPropagation();
@@ -973,6 +1084,8 @@ function initGridInteractions() {
 // --- Initialization ---
 function init() {
   const savedLive = localStorage.getItem(STORAGE_KEY);
+  const urlGuestCode = getGuestCodeFromUrl();
+
   if (savedLive) {
     state = JSON.parse(savedLive);
     if (!state.widgetGrid) state.widgetGrid = {};
@@ -988,6 +1101,8 @@ function init() {
     if (!state.contacts) state.contacts = [];
     if (typeof state.notepadText !== "string") state.notepadText = "";
     if (typeof state.googleClientId !== "string") state.googleClientId = "";
+    state.adminEmails = normalizeAdminEmails(state.adminEmails);
+
     if (state.firebaseConfig && !state.cloudDbConfig) {
       state.cloudDbConfig = state.firebaseConfig;
       delete state.firebaseConfig;
@@ -1004,21 +1119,27 @@ function init() {
     isDemoMode = true;
   }
 
+  // Auto-enter strictly view-only Guest Mode if opened via ?guest=CODE or #guest=CODE
+  if (urlGuestCode && state.guestCode && urlGuestCode === state.guestCode.toUpperCase()) {
+    isGuestView = true;
+  }
+
   bindUIEvents();
   initGridInteractions();
   initWhiteboard();
   initIdleMonitor();
+  updateAdminAuthUI();
   renderAll();
 }
 
 function saveState() {
-  if (!isDemoMode) {
+  if (!isDemoMode && !isReadOnlyMode()) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     pushStateToFirebase();
   }
 }
 
-// --- Clean-Slate Transition (Wipes Demo Data Completely) ---
+// --- Clean-Slate Transition (Wipes Demo / Old Data Completely) ---
 function exitDemoAndLaunchWizard() {
   state = structuredClone(BLANK_STATE);
   isDemoMode = false;
@@ -1048,12 +1169,23 @@ function renderAll() {
   const intervalSel = document.getElementById("select-slide-interval");
   if (intervalSel) intervalSel.value = String(state.slideIntervalSeconds ?? 8);
 
+  const readOnly = isReadOnlyMode();
   const roleBadge = document.getElementById("role-badge");
-  roleBadge.textContent = isGuestView ? "Guest View (Read-Only)" : (isDemoMode ? "Demo Admin" : "Household Admin");
+  if (isGuestView) {
+    roleBadge.textContent = "Guest View (Read-Only)";
+  } else if (isDemoMode) {
+    roleBadge.textContent = "Demo Admin";
+  } else if (readOnly) {
+    roleBadge.textContent = "View-Only (Sign In as Admin)";
+  } else {
+    roleBadge.textContent = "Household Admin";
+  }
+
   document.querySelectorAll(".admin-only").forEach(el => {
-    el.classList.toggle("hidden", isGuestView);
+    el.classList.toggle("hidden", readOnly);
   });
 
+  updateAdminAuthUI();
   applyWidgetGrid();
   renderPhotoGallery();
   renderNotepad();
@@ -1071,7 +1203,7 @@ function renderAll() {
 function renderNotepad() {
   const area = document.getElementById("notepad-area");
   area.value = state.notepadText || "";
-  area.disabled = isGuestView;
+  area.disabled = isReadOnlyMode();
 }
 
 function renderCalendarSwitcher() {
@@ -1121,6 +1253,7 @@ function populateEventPersonDropdown() {
 }
 
 function openEventModal(eventToEdit = null, defaultDateISO = null) {
+  if (isReadOnlyMode()) return;
   editingEventId = eventToEdit ? eventToEdit.id : null;
   populateEventPersonDropdown();
 
@@ -1271,7 +1404,7 @@ function openDayDetailModal(isoDate, dateObj) {
         : "";
 
       const notesHtml = ev.notes
-        ? `<div style="font-size:0.85rem; padding:0.45rem 0.6rem; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--border-color);">${ev.notes}</div>`
+        ? `<div style="font-size:0.85rem; padding:0.45rem 0.6rem; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--border-color);">${formatLinkifiableText(ev.notes)}</div>`
         : "";
 
       const actionLinks = [];
@@ -1285,7 +1418,7 @@ function openDayDetailModal(isoDate, dateObj) {
         actionLinks.push(`<button class="btn btn-outline btn-xs" data-open-reg="${ev.id}">🎁 Registry (${ev.registry.length})</button>`);
       }
 
-      const adminControlsHtml = (!isGuestView && activeCircle === "home" && !ev.fromGoogle)
+      const adminControlsHtml = (!isReadOnlyMode() && activeCircle === "home" && !ev.fromGoogle)
         ? `<div style="display:flex; gap:0.35rem;">
              <button class="btn btn-outline btn-xs" data-edit-event="${ev.id}">Edit</button>
              <button class="btn btn-ghost btn-xs" data-delete-event="${ev.id}">Delete</button>
@@ -1327,6 +1460,7 @@ function openDayDetailModal(isoDate, dateObj) {
 
     container.querySelectorAll("[data-delete-event]").forEach(btn => {
       btn.addEventListener("click", () => {
+        if (isReadOnlyMode()) return;
         state.events = state.events.filter(item => item.id !== btn.dataset.deleteEvent);
         saveState();
         renderCalendar();
@@ -1353,20 +1487,29 @@ function openRegistryModal(eventId) {
   const ul = document.getElementById("registry-items-list");
   ul.innerHTML = "";
 
+  const readOnly = isReadOnlyMode();
   ev.registry.forEach((reg) => {
     const li = document.createElement("li");
     if (reg.claimedBy) li.classList.add("done");
-    li.innerHTML = `
-      <span>${reg.item} ${reg.claimedBy ? `<strong>(Claimed by ${reg.claimedBy})</strong>` : ""}</span>
-      <button class="btn ${reg.claimedBy ? "btn-ghost" : "btn-primary"} btn-xs">
-        ${reg.claimedBy ? "Unclaim" : "Claim Gift"}
-      </button>
-    `;
-    li.querySelector("button").addEventListener("click", () => {
-      reg.claimedBy = reg.claimedBy ? null : "Family Guest";
-      saveState();
-      openRegistryModal(eventId);
-    });
+
+    const itemHtml = formatLinkifiableText(reg.item);
+    const claimedHtml = reg.claimedBy ? ` <strong>(Claimed by ${reg.claimedBy})</strong>` : "";
+    const btnHtml = readOnly
+      ? ""
+      : `<button class="btn ${reg.claimedBy ? "btn-ghost" : "btn-primary"} btn-xs">
+           ${reg.claimedBy ? "Unclaim" : "Claim Gift"}
+         </button>`;
+
+    li.innerHTML = `<span>${itemHtml}${claimedHtml}</span>${btnHtml}`;
+    const btn = li.querySelector("button");
+    if (btn) {
+      btn.addEventListener("click", () => {
+        if (isReadOnlyMode()) return;
+        reg.claimedBy = reg.claimedBy ? null : "Household Admin";
+        saveState();
+        openRegistryModal(eventId);
+      });
+    }
     ul.appendChild(li);
   });
 
@@ -1378,17 +1521,19 @@ function renderChores() {
   ul.innerHTML = "";
   const doneCount = state.chores.filter(c => c.done).length;
   document.getElementById("chore-progress").textContent = `${doneCount}/${state.chores.length}`;
+  const readOnly = isReadOnlyMode();
 
   state.chores.forEach(chore => {
     const li = document.createElement("li");
     if (chore.done) li.classList.add("done");
     li.innerHTML = `
       <label class="checkbox-row">
-        <input type="checkbox" ${chore.done ? "checked" : ""} ${isGuestView ? "disabled" : ""} />
-        <span>${chore.text}</span>
+        <input type="checkbox" ${chore.done ? "checked" : ""} ${readOnly ? "disabled" : ""} />
+        <span>${formatLinkifiableText(chore.text)}</span>
       </label>
     `;
     li.querySelector("input").addEventListener("change", (e) => {
+      if (isReadOnlyMode()) return;
       chore.done = e.target.checked;
       saveState();
       renderChores();
@@ -1400,16 +1545,19 @@ function renderChores() {
 function renderGroceries() {
   const ul = document.getElementById("grocery-list");
   ul.innerHTML = "";
+  const readOnly = isReadOnlyMode();
+
   state.groceries.forEach(item => {
     const li = document.createElement("li");
     if (item.done) li.classList.add("done");
     li.innerHTML = `
       <label class="checkbox-row">
-        <input type="checkbox" ${item.done ? "checked" : ""} ${isGuestView ? "disabled" : ""} />
-        <span>${item.text}</span>
+        <input type="checkbox" ${item.done ? "checked" : ""} ${readOnly ? "disabled" : ""} />
+        <span>${formatLinkifiableText(item.text)}</span>
       </label>
     `;
     li.querySelector("input").addEventListener("change", (e) => {
+      if (isReadOnlyMode()) return;
       item.done = e.target.checked;
       saveState();
       renderGroceries();
@@ -1438,6 +1586,7 @@ function updateParentPhotoPreview(photoDataUrl) {
 }
 
 function openParentModal(parentToEdit = null) {
+  if (isReadOnlyMode()) return;
   editingParentId = parentToEdit ? parentToEdit.id : null;
   pendingParentPhoto = parentToEdit && parentToEdit.photo ? parentToEdit.photo : "";
 
@@ -1463,12 +1612,13 @@ function renderParents() {
     return;
   }
 
+  const readOnly = isReadOnlyMode();
   grid.innerHTML = parentsList.map(p => {
     const avatarHtml = p.photo
       ? `<img src="${p.photo}" alt="${p.name}" class="kid-avatar" />`
       : `<div class="kid-avatar">👤</div>`;
 
-    const actionsHtml = isGuestView
+    const actionsHtml = readOnly
       ? ""
       : `<div style="display:flex; gap:0.35rem;">
            <button class="btn btn-outline btn-xs" data-edit-parent="${p.id}">Edit</button>
@@ -1524,6 +1674,7 @@ function renderParents() {
 
   grid.querySelectorAll("[data-delete-parent]").forEach(btn => {
     btn.addEventListener("click", () => {
+      if (isReadOnlyMode()) return;
       state.parents = state.parents.filter(item => item.id !== btn.dataset.deleteParent);
       saveState();
       renderParents();
@@ -1551,6 +1702,7 @@ function updateKidPhotoPreview(photoDataUrl) {
 }
 
 function openKidModal(kidToEdit = null) {
+  if (isReadOnlyMode()) return;
   editingKidId = kidToEdit ? kidToEdit.id : null;
   pendingKidPhoto = kidToEdit && kidToEdit.photo ? kidToEdit.photo : "";
 
@@ -1576,6 +1728,7 @@ function renderKids() {
     return;
   }
 
+  const readOnly = isReadOnlyMode();
   grid.innerHTML = state.kids.map(k => {
     const avatarHtml = k.photo
       ? `<img src="${k.photo}" alt="${k.name}" class="kid-avatar" />`
@@ -1584,7 +1737,7 @@ function renderKids() {
     const ageAndBday = formatBirthdayAndAge(k.birthday);
     const subLine = ageAndBday ? `<div class="subtitle">${ageAndBday}</div>` : "";
 
-    const actionsHtml = isGuestView
+    const actionsHtml = readOnly
       ? ""
       : `<div style="display:flex; gap:0.35rem;">
            <button class="btn btn-outline btn-xs" data-edit-kid="${k.id}">Edit</button>
@@ -1630,6 +1783,7 @@ function renderKids() {
 
   grid.querySelectorAll("[data-delete-kid]").forEach(btn => {
     btn.addEventListener("click", () => {
+      if (isReadOnlyMode()) return;
       state.kids = state.kids.filter(item => item.id !== btn.dataset.deleteKid);
       saveState();
       renderKids();
@@ -1658,6 +1812,7 @@ function updateDependentPhotoPreview(photoDataUrl) {
 }
 
 function openDependentModal(depToEdit = null) {
+  if (isReadOnlyMode()) return;
   editingDependentId = depToEdit ? depToEdit.id : null;
   pendingDependentPhoto = depToEdit && depToEdit.photo ? depToEdit.photo : "";
 
@@ -1685,6 +1840,7 @@ function renderDependents() {
     return;
   }
 
+  const readOnly = isReadOnlyMode();
   grid.innerHTML = list.map(d => {
     const icon = getDependentIcon(d.type);
     const avatarHtml = d.photo
@@ -1694,7 +1850,7 @@ function renderDependents() {
     const ageAndBday = formatBirthdayAndAge(d.birthday);
     const subLine = ageAndBday ? `<div class="subtitle">${ageAndBday}</div>` : "";
 
-    const actionsHtml = isGuestView
+    const actionsHtml = readOnly
       ? ""
       : `<div style="display:flex; gap:0.35rem;">
            <button class="btn btn-outline btn-xs" data-edit-dependent="${d.id}">Edit</button>
@@ -1731,6 +1887,7 @@ function renderDependents() {
 
   grid.querySelectorAll("[data-delete-dependent]").forEach(btn => {
     btn.addEventListener("click", () => {
+      if (isReadOnlyMode()) return;
       state.dependents = state.dependents.filter(item => item.id !== btn.dataset.deleteDependent);
       saveState();
       renderDependents();
@@ -1740,6 +1897,7 @@ function renderDependents() {
 
 // --- Family & Emergency Contacts Cards & Modal Form ---
 function openContactModal(contactToEdit = null) {
+  if (isReadOnlyMode()) return;
   editingContactId = contactToEdit ? contactToEdit.id : null;
 
   document.getElementById("contact-modal-title").textContent = contactToEdit ? "Edit Contact" : "Add Contact";
@@ -1761,8 +1919,9 @@ function renderContacts() {
     return;
   }
 
+  const readOnly = isReadOnlyMode();
   grid.innerHTML = contactsList.map(c => {
-    const actionsHtml = isGuestView
+    const actionsHtml = readOnly
       ? ""
       : `<div style="display:flex; gap:0.35rem;">
            <button class="btn btn-outline btn-xs" data-edit-contact="${c.id}">Edit</button>
@@ -1789,7 +1948,7 @@ function renderContacts() {
         </div>
         <h3 style="margin-top:0.35rem;">${c.name}</h3>
         ${phoneHtml}
-        ${c.note ? `<p class="subtitle">${c.note}</p>` : ""}
+        ${c.note ? `<p class="subtitle">${formatLinkifiableText(c.note)}</p>` : ""}
         ${addressHtml}
       </div>
     `;
@@ -1804,6 +1963,7 @@ function renderContacts() {
 
   grid.querySelectorAll("[data-delete-contact]").forEach(btn => {
     btn.addEventListener("click", () => {
+      if (isReadOnlyMode()) return;
       state.contacts = state.contacts.filter(item => item.id !== btn.dataset.deleteContact);
       saveState();
       renderContacts();
@@ -1834,7 +1994,7 @@ function initWhiteboard() {
   }
 
   function startDraw(e) {
-    if (isGuestView) return;
+    if (isReadOnlyMode()) return;
     drawing = true;
     const pos = getPos(e);
     ctx.beginPath();
@@ -1872,6 +2032,7 @@ function initWhiteboard() {
   });
 
   document.getElementById("btn-clear-wb").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   });
 
@@ -1926,11 +2087,18 @@ function bindUIEvents() {
   });
 
   document.getElementById("btn-reset-layout").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     state.widgetGrid = {};
     state.widgetOrder = [...DEFAULT_WIDGET_ORDER];
     saveState();
     applyWidgetGrid();
   });
+
+  // Admin Auth Buttons
+  const btnAdminSignIn = document.getElementById("btn-admin-signin");
+  if (btnAdminSignIn) btnAdminSignIn.addEventListener("click", signInAdminWithGoogle);
+  const btnAdminSignOut = document.getElementById("btn-admin-signout");
+  if (btnAdminSignOut) btnAdminSignOut.addEventListener("click", signOutAdmin);
 
   // Cloud & Google Calendar Integration Buttons
   const btnForceSync = document.getElementById("btn-force-cloud-sync");
@@ -1980,6 +2148,7 @@ function bindUIEvents() {
   });
 
   document.getElementById("btn-clear-all-photos").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     state.photos = [];
     saveState();
     renderPhotoGallery();
@@ -2003,11 +2172,13 @@ function bindUIEvents() {
 
   // Quick Notepad Auto-Save & Clear
   document.getElementById("notepad-area").addEventListener("input", (e) => {
+    if (isReadOnlyMode()) return;
     state.notepadText = e.target.value;
     saveState();
   });
 
   document.getElementById("btn-clear-notepad").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     state.notepadText = "";
     document.getElementById("notepad-area").value = "";
     saveState();
@@ -2051,6 +2222,8 @@ function bindUIEvents() {
   document.getElementById("btn-exit-demo").addEventListener("click", exitDemoAndLaunchWizard);
   document.getElementById("btn-open-wizard").addEventListener("click", () => {
     document.getElementById("wiz-household-name").value = state.householdName || "";
+    const adminInput = document.getElementById("wiz-admin-emails");
+    if (adminInput) adminInput.value = normalizeAdminEmails(state.adminEmails).join(", ");
     document.getElementById("wiz-guest-code").value = state.guestCode || "";
     document.getElementById("wiz-firebase-config").value = state.cloudDbConfig
       ? (typeof state.cloudDbConfig === "string" ? state.cloudDbConfig : JSON.stringify(state.cloudDbConfig, null, 2))
@@ -2063,17 +2236,30 @@ function bindUIEvents() {
 
   document.getElementById("btn-save-wizard").addEventListener("click", () => {
     const name = document.getElementById("wiz-household-name").value.trim() || "My Household";
+    const adminEmailsRaw = document.getElementById("wiz-admin-emails")?.value || "";
     const code = document.getElementById("wiz-guest-code").value.trim().toUpperCase() || "GUEST1234";
     const rawConfig = document.getElementById("wiz-firebase-config").value.trim();
     const gcalClientIdEl = document.getElementById("wiz-google-client-id");
+    const aiKey = document.getElementById("wiz-gemini-key").value.trim();
 
+    // True clean-slate reset of demo/old records
+    state = structuredClone(BLANK_STATE);
     state.householdName = name;
+    state.adminEmails = normalizeAdminEmails(adminEmailsRaw);
     state.guestCode = code;
     state.cloudDbConfig = rawConfig || null;
     state.googleClientId = gcalClientIdEl ? gcalClientIdEl.value.trim() : "";
-    state.aiApiKey = document.getElementById("wiz-gemini-key").value.trim();
+    state.aiApiKey = aiKey;
 
     isDemoMode = false;
+    isGuestView = false;
+    activeCircle = "home";
+    currentPhotoIndex = 0;
+    gcalEvents = [];
+
+    const canvas = document.getElementById("whiteboard-canvas");
+    if (canvas) canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+
     document.getElementById("demo-banner").classList.add("hidden");
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 
@@ -2101,6 +2287,7 @@ function bindUIEvents() {
   });
 
   document.getElementById("btn-save-event").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     const title = document.getElementById("ev-title").value.trim();
     if (!title) return;
 
@@ -2148,6 +2335,7 @@ function bindUIEvents() {
 
   // Chores & Groceries
   document.getElementById("btn-add-chore").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     const input = document.getElementById("input-chore");
     if (!input.value.trim()) return;
     state.chores.push({ id: "c_" + Date.now(), text: input.value.trim(), done: false });
@@ -2157,6 +2345,7 @@ function bindUIEvents() {
   });
 
   document.getElementById("btn-add-grocery").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     const input = document.getElementById("input-grocery");
     if (!input.value.trim()) return;
     state.groceries.push({ id: "g_" + Date.now(), text: input.value.trim(), done: false });
@@ -2166,6 +2355,7 @@ function bindUIEvents() {
   });
 
   document.getElementById("btn-clear-groceries").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     state.groceries = state.groceries.filter(g => !g.done);
     saveState();
     renderGroceries();
@@ -2188,6 +2378,7 @@ function bindUIEvents() {
   });
 
   document.getElementById("btn-save-parent").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     const name = document.getElementById("parent-name").value.trim();
     if (!name) return;
 
@@ -2231,6 +2422,7 @@ function bindUIEvents() {
   });
 
   document.getElementById("btn-save-kid").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     const name = document.getElementById("kid-name").value.trim();
     if (!name) return;
 
@@ -2280,6 +2472,7 @@ function bindUIEvents() {
   });
 
   document.getElementById("btn-save-dependent").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     const name = document.getElementById("dependent-name").value.trim();
     if (!name) return;
 
@@ -2312,6 +2505,7 @@ function bindUIEvents() {
   document.getElementById("btn-add-contact").addEventListener("click", () => openContactModal(null));
 
   document.getElementById("btn-save-contact").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     const name = document.getElementById("contact-name").value.trim();
     if (!name) return;
 
@@ -2343,7 +2537,17 @@ function bindUIEvents() {
     alert(`Copied Guest Access Code: ${state.guestCode}`);
   });
 
+  const btnCopyGuestLink = document.getElementById("btn-copy-guest-link");
+  if (btnCopyGuestLink) {
+    btnCopyGuestLink.addEventListener("click", () => {
+      const url = buildGuestShareUrl();
+      navigator.clipboard.writeText(url);
+      alert(`Copied View-Only Guest Link:\n${url}`);
+    });
+  }
+
   document.getElementById("btn-update-guest-code").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     const val = document.getElementById("input-new-guest-code").value.trim().toUpperCase();
     if (!val) return;
     state.guestCode = val;
@@ -2352,6 +2556,7 @@ function bindUIEvents() {
   });
 
   document.getElementById("btn-link-circle").addEventListener("click", () => {
+    if (isReadOnlyMode()) return;
     const name = document.getElementById("input-circle-name").value.trim();
     const code = document.getElementById("input-circle-code").value.trim();
     if (!name || !code) return;
@@ -2367,7 +2572,7 @@ function bindUIEvents() {
 
   document.getElementById("btn-submit-guest-code").addEventListener("click", () => {
     const entered = document.getElementById("guest-login-input").value.trim().toUpperCase();
-    if (entered === state.guestCode) {
+    if (entered === (state.guestCode || "").toUpperCase()) {
       isGuestView = true;
       document.getElementById("modal-guest-login").classList.add("hidden");
       renderAll();

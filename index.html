@@ -282,16 +282,19 @@
       <div class="section-header">
         <div>
           <h2>Shared Family Circles</h2>
-          <p class="subtitle">Share your read-only Guest Code with relatives or link another household's calendar.</p>
+          <p class="subtitle">Share your read-only Guest Link or Access Code with relatives, or link another household's calendar.</p>
         </div>
       </div>
       <div class="cards-grid">
         <div class="card">
           <h3>Your Household Guest Access Code</h3>
-          <p class="subtitle">Relatives enter this code once—no email or password required—to view shared events and claim registry gifts.</p>
+          <p class="subtitle">Send the link or code to relatives for read-only access to shared events and clickable registry/map links.</p>
           <div class="code-box">
             <span id="display-guest-code">DEMO2026</span>
-            <button id="btn-copy-code" class="btn btn-outline btn-sm">Copy Code</button>
+            <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+              <button id="btn-copy-code" class="btn btn-outline btn-sm">Copy Code</button>
+              <button id="btn-copy-guest-link" class="btn btn-primary btn-sm">Copy Guest Link</button>
+            </div>
           </div>
           <div class="form-row admin-only" style="margin-top:1rem;">
             <input type="text" id="input-new-guest-code" placeholder="Set new guest code..." />
@@ -373,10 +376,19 @@
       <div class="section-header">
         <div>
           <h2>Household Setup &amp; Integrations</h2>
-          <p class="subtitle">Connect your Firebase Realtime Database, Google Calendar API, and optional AI Integration API key.</p>
+          <p class="subtitle">Manage admin sign-in, Firebase Realtime Database, Google Calendar API, and optional AI key.</p>
         </div>
       </div>
       <div class="cards-grid">
+        <div class="card">
+          <h3>🔒 Household Admin Access</h3>
+          <p id="admin-auth-status" class="subtitle" style="margin-top:0.4rem;">Not signed in. Only approved admin emails can edit when Firebase Auth is enabled.</p>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.85rem;">
+            <button id="btn-admin-signin" class="btn btn-primary btn-sm">Sign In with Google</button>
+            <button id="btn-admin-signout" class="btn btn-ghost btn-sm hidden">Sign Out</button>
+          </div>
+        </div>
+
         <div class="card">
           <h3>Firebase Cloud Sync Status</h3>
           <p id="connection-status-text" style="margin-top:0.4rem;">Currently running in <strong>Sandbox Demo Mode</strong>.</p>
@@ -666,25 +678,28 @@
         <h2>Clean-Slate Household Setup</h2>
         <button class="icon-btn close-modal">✕</button>
       </div>
-      <p class="subtitle">All demo items have been wiped. Paste your Firebase Web Config JSON to sync across devices, and optionally add a Google OAuth Client ID for Google Calendar sync.</p>
+      <p class="subtitle">Launching clean-slate clears demo/old data and connects your household. Add your Firebase config and admin emails below.</p>
       <div class="stack-form">
         <label>1. Household Display Name</label>
-        <input type="text" id="wiz-household-name" placeholder="e.g., My Household" />
+        <input type="text" id="wiz-household-name" placeholder="e.g., Familia Sanchez-Rodriguez" />
 
-        <label>2. Guest Access Code (For Extended Family)</label>
+        <label>2. Admin Google Emails (comma-separated — only these accounts can edit)</label>
+        <input type="text" id="wiz-admin-emails" placeholder="e.g., you@gmail.com, wife@gmail.com" />
+
+        <label>3. Guest Access Code (For View-Only Family Link)</label>
         <input type="text" id="wiz-guest-code" placeholder="e.g., GUEST1234" />
 
-        <label>3. Firebase Web Config (JSON)</label>
+        <label>4. Firebase Web Config (JSON)</label>
         <textarea id="wiz-firebase-config" rows="5" placeholder='{"apiKey": "...", "authDomain": "...", "databaseURL": "...", "projectId": "..."}'></textarea>
 
-        <label>4. Optional: Google OAuth Web Client ID (For Google Calendar API)</label>
+        <label>5. Optional: Google OAuth Web Client ID (For Google Calendar API)</label>
         <input type="text" id="wiz-google-client-id" placeholder="e.g., 123456789-abc.apps.googleusercontent.com" />
 
-        <label>5. Optional: AI API Key (For AI Integration)</label>
+        <label>6. Optional: AI API Key (For AI Integration)</label>
         <input type="password" id="wiz-gemini-key" placeholder="Paste your AI API key (e.g., AIzaSy...)" />
 
         <div class="modal-actions">
-          <button id="btn-save-wizard" class="btn btn-primary">Save &amp; Launch Blank Household</button>
+          <button id="btn-save-wizard" class="btn btn-primary">Clear Demo Data &amp; Save Household</button>
         </div>
       </div>
     </div>
@@ -745,8 +760,8 @@
         </label>
 
         <div id="ev-registry-section" class="form-section">
-          <label class="form-label" for="ev-registry">Optional Gift Registry / Wishlist Items (comma-separated)</label>
-          <input type="text" id="ev-registry" placeholder="Item 1, Item 2, Item 3" />
+          <label class="form-label" for="ev-registry">Optional Gift Registry / Wishlist Items or URLs (comma-separated)</label>
+          <input type="text" id="ev-registry" placeholder="Item 1, https://example.com/item-link, Item 3" />
         </div>
 
         <button id="btn-save-event" class="btn btn-primary">Save Event</button>
@@ -761,7 +776,7 @@
         <h2 id="reg-modal-title">Event Gift Registry</h2>
         <button class="icon-btn close-modal">✕</button>
       </div>
-      <p class="subtitle">Tap "Claim Gift" so other family members know not to buy duplicates.</p>
+      <p class="subtitle">Tap any link to view the item online, or mark gifts claimed so there are no duplicates.</p>
       <ul id="registry-items-list" class="check-list"></ul>
     </div>
   </div>
@@ -791,7 +806,7 @@
         <h2>Extended Family Access</h2>
         <button class="icon-btn close-modal">✕</button>
       </div>
-      <p class="subtitle">Enter the household Guest Code to view shared events and claim registry items.</p>
+      <p class="subtitle">Enter the household Guest Code to view shared events and clickable links (read-only).</p>
       <div class="stack-form">
         <input type="text" id="guest-login-input" placeholder="Enter Guest Code (Demo: DEMO2026)" />
         <button id="btn-submit-guest-code" class="btn btn-primary">Enter as Family Guest</button>
@@ -800,8 +815,9 @@
     </div>
   </div>
 
-  <!-- Firebase Web SDK (Compat CDN for simple drop-in Realtime Database sync) -->
+  <!-- Firebase Web SDK (Compat CDN for Realtime Database + Google Auth) -->
   <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-database-compat.js"></script>
 
   <script src="app.js"></script>
