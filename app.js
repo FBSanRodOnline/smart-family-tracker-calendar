@@ -1,5 +1,6 @@
 // KinHearth v1 — Sandbox Demo Mode + Clean-Slate Production + Firebase Auth/DB & Google Calendar Sync
 const STORAGE_KEY = "kinhearth_live_v1";
+const GCAL_TOKEN_KEY = "kinhearth_gcal_token_v1";
 
 function createSamplePhotoSVG(title, subtitle, c1, c2) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
@@ -230,7 +231,10 @@ let authListenerBound = false;
 // Google Calendar API (GIS OAuth) State
 let gcalTokenClient = null;
 let gcalAccessToken = null;
+let gcalTokenExpiresAt = 0;
 let gcalEvents = [];
+let gcalAutoSyncTimerId = null;
+let gcalSyncInFlight = false;
 
 // Parent, Kid, Dependent, Contact & Event Modal State
 let editingParentId = null;
@@ -449,7 +453,42 @@ function pushStateToFirebase() {
   }
 }
 
-// --- Google Calendar API (Browser OAuth via GIS) ---
+// --- Google Calendar API (Persistent Token + Auto-Sync + On-Calendar Reload) ---
+function saveGcalToken(token, expiresInSeconds) {
+  gcalAccessToken = token;
+  const ttlMs = (Number(expiresInSeconds) || 3500) * 1000;
+  gcalTokenExpiresAt = Date.now() + ttlMs - 60000; // Refresh 1 min early
+  try {
+    localStorage.setItem(
+      GCAL_TOKEN_KEY,
+      JSON.stringify({ token: gcalAccessToken, expiresAt: gcalTokenExpiresAt })
+    );
+  } catch (_) {}
+}
+
+function clearGcalToken() {
+  gcalAccessToken = null;
+  gcalTokenExpiresAt = 0;
+  try {
+    localStorage.removeItem(GCAL_TOKEN_KEY);
+  } catch (_) {}
+}
+
+function loadSavedGcalToken() {
+  try {
+    const raw = localStorage.getItem(GCAL_TOKEN_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.token && parsed.expiresAt > Date.now()) {
+      gcalAccessToken = parsed.token;
+      gcalTokenExpiresAt = parsed.expiresAt;
+      return true;
+    }
+    localStorage.removeItem(GCAL_TOKEN_KEY);
+  } catch (_) {}
+  return false;
+}
+
 function updateGcalStatusUI(msg) {
   const el = document.getElementById("gcal-status-text");
   if (el) el.innerHTML = msg;
@@ -457,88 +496,177 @@ function updateGcalStatusUI(msg) {
   if (discBtn) discBtn.classList.toggle("hidden", !gcalAccessToken);
 }
 
-function connectGoogleCalendar() {
+function setCalendarSyncButtonState(isSyncing) {
+  const btn = document.getElementById("btn-cal-sync");
+  if (!btn) return;
+  btn.disabled = isSyncing;
+  btn.textContent = isSyncing ? "⏳ Syncing..." : "🔄 Sync";
+}
+
+function ensureGcalTokenClient() {
+  const clientId = (state.googleClientId || "").trim();
+  if (!clientId) return null;
+  if (typeof google === "undefined" || !google.accounts || !google.accounts.oauth2) return null;
+
+  if (!gcalTokenClient) {
+    gcalTokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: "https://www.googleapis.com/auth/calendar.readonly",
+      callback: async (tokenResponse) => {
+        if (tokenResponse.error) {
+          updateGcalStatusUI("Google Calendar authorization failed or was canceled.");
+          setCalendarSyncButtonState(false);
+          return;
+        }
+        saveGcalToken(tokenResponse.access_token, tokenResponse.expires_in);
+        updateGcalStatusUI('<span style="color:#15803d;font-weight:600;">Connected to Google Calendar.</span> Syncing events...');
+        startGcalAutoSyncLoop();
+        await fetchGoogleCalendarEvents({ silent: false });
+      }
+    });
+  }
+  return gcalTokenClient;
+}
+
+function connectGoogleCalendar(promptMode = "consent") {
   const clientId = (state.googleClientId || "").trim();
   if (!clientId) {
     alert("Add your Google OAuth 2.0 Web Client ID in the Setup Wizard first.");
     return;
   }
-  if (typeof google === "undefined" || !google.accounts || !google.accounts.oauth2) {
+  const client = ensureGcalTokenClient();
+  if (!client) {
     alert("Google Identity Services library is still loading. Please try again in a second.");
     return;
   }
-
-  gcalTokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: clientId,
-    scope: "https://www.googleapis.com/auth/calendar.readonly",
-    callback: async (tokenResponse) => {
-      if (tokenResponse.error) {
-        updateGcalStatusUI("Google Calendar authorization failed or was canceled.");
-        return;
-      }
-      gcalAccessToken = tokenResponse.access_token;
-      updateGcalStatusUI('<span style="color:#15803d;font-weight:600;">Connected to Google Calendar.</span> Syncing events...');
-      await fetchGoogleCalendarEvents();
-    }
-  });
-
-  gcalTokenClient.requestAccessToken({ prompt: "consent" });
+  client.requestAccessToken({ prompt: promptMode });
 }
 
-async function fetchGoogleCalendarEvents() {
-  if (!gcalAccessToken) {
-    alert("Connect your Google Calendar first.");
+async function fetchGoogleCalendarEvents({ silent = false, allowReconnect = false } = {}) {
+  if (gcalSyncInFlight) return;
+
+  if (!gcalAccessToken || Date.now() >= gcalTokenExpiresAt) {
+    clearGcalToken();
+    if (allowReconnect && (state.googleClientId || "").trim()) {
+      connectGoogleCalendar("");
+      return;
+    }
+    if (!silent) {
+      connectGoogleCalendar("consent");
+    } else {
+      updateGcalStatusUI("Google Calendar session expired. Click Connect Google Calendar or 🔄 Sync on the calendar.");
+    }
     return;
   }
+
+  gcalSyncInFlight = true;
+  setCalendarSyncButtonState(true);
 
   try {
     const timeMin = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
     const timeMax = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString();
-    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&maxResults=250`;
+    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=false&orderBy=startTime&timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&maxResults=250`;
 
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${gcalAccessToken}` }
     });
+
+    if (res.status === 401) {
+      clearGcalToken();
+      gcalSyncInFlight = false;
+      setCalendarSyncButtonState(false);
+      if (allowReconnect) {
+        connectGoogleCalendar("");
+      } else {
+        updateGcalStatusUI("Google Calendar session expired. Click 🔄 Sync or Connect Google Calendar.");
+      }
+      return;
+    }
+
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
-    gcalEvents = (data.items || []).map(item => {
-      const startDateTime = item.start?.dateTime || item.start?.date || "";
-      const dateISO = startDateTime.slice(0, 10);
-      const timeStr = item.start?.dateTime
-        ? new Date(item.start.dateTime).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
-        : "";
-      return {
-        id: "gcal_" + item.id,
-        type: "Google Calendar",
-        title: `📅 ${item.summary || "(No Title)"}`,
-        date: dateISO,
-        time: timeStr,
-        person: "Google",
-        category: "Family",
-        locationName: item.location || "",
-        address: item.location || "",
-        link: item.htmlLink || "",
-        notes: item.description || "",
-        shared: true,
-        registry: [],
-        fromGoogle: true
-      };
-    });
+    // Filter out cancelled/deleted events so deletions on phone/web disappear immediately
+    gcalEvents = (data.items || [])
+      .filter(item => item.status !== "cancelled")
+      .map(item => {
+        const startDateTime = item.start?.dateTime || item.start?.date || "";
+        const dateISO = startDateTime.slice(0, 10);
+        const timeStr = item.start?.dateTime
+          ? new Date(item.start.dateTime).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+          : "";
+        return {
+          id: "gcal_" + item.id,
+          type: "Google Calendar",
+          title: `📅 ${item.summary || "(No Title)"}`,
+          date: dateISO,
+          time: timeStr,
+          person: "Google",
+          category: "Family",
+          locationName: item.location || "",
+          address: item.location || "",
+          link: item.htmlLink || "",
+          notes: item.description || "",
+          shared: true,
+          registry: [],
+          fromGoogle: true
+        };
+      });
 
-    updateGcalStatusUI(`<span style="color:#15803d;font-weight:600;">Synced ${gcalEvents.length} events</span> from Google Calendar.`);
+    const syncedTime = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    updateGcalStatusUI(`<span style="color:#15803d;font-weight:600;">Synced ${gcalEvents.length} events</span> (last updated ${syncedTime}).`);
     renderCalendar();
   } catch (err) {
     console.error("Google Calendar fetch error:", err);
-    updateGcalStatusUI("Could not load Google Calendar events. Try reconnecting.");
+    if (!silent) {
+      updateGcalStatusUI("Could not load Google Calendar events. Try clicking 🔄 Sync again.");
+    }
+  } finally {
+    gcalSyncInFlight = false;
+    setCalendarSyncButtonState(false);
   }
 }
 
+function startGcalAutoSyncLoop() {
+  if (gcalAutoSyncTimerId) {
+    clearInterval(gcalAutoSyncTimerId);
+    gcalAutoSyncTimerId = null;
+  }
+  // Automatically refresh every 5 minutes while the tab is open
+  gcalAutoSyncTimerId = setInterval(() => {
+    if (!document.hidden && gcalAccessToken) {
+      fetchGoogleCalendarEvents({ silent: true, allowReconnect: false });
+    }
+  }, 5 * 60 * 1000);
+}
+
+function initGoogleCalendarAutoSync() {
+  if (isDemoMode || isGuestView) return;
+
+  // Restore saved session token on page load if still valid
+  if (loadSavedGcalToken()) {
+    updateGcalStatusUI('<span style="color:#15803d;font-weight:600;">Connected to Google Calendar.</span> Syncing latest events...');
+    fetchGoogleCalendarEvents({ silent: true, allowReconnect: false });
+    startGcalAutoSyncLoop();
+  }
+
+  // Automatically re-sync when switching back to this tab (e.g., after deleting an event on your phone)
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && gcalAccessToken && !isDemoMode && !isGuestView) {
+      fetchGoogleCalendarEvents({ silent: true, allowReconnect: false });
+    }
+  });
+}
+
 function disconnectGoogleCalendar() {
+  if (gcalAutoSyncTimerId) {
+    clearInterval(gcalAutoSyncTimerId);
+    gcalAutoSyncTimerId = null;
+  }
   if (gcalAccessToken && typeof google !== "undefined" && google.accounts?.oauth2) {
     google.accounts.oauth2.revoke(gcalAccessToken, () => {});
   }
-  gcalAccessToken = null;
+  clearGcalToken();
   gcalEvents = [];
   updateGcalStatusUI("Disconnected from Google Calendar.");
   renderCalendar();
@@ -1128,6 +1256,7 @@ function init() {
   initGridInteractions();
   initWhiteboard();
   initIdleMonitor();
+  initGoogleCalendarAutoSync();
   updateAdminAuthUI();
   renderAll();
 }
@@ -1148,6 +1277,7 @@ function exitDemoAndLaunchWizard() {
   currentPhotoIndex = 0;
   firebaseConnected = false;
   firebaseDbRef = null;
+  clearGcalToken();
   gcalEvents = [];
   localStorage.removeItem(STORAGE_KEY);
 
@@ -2113,10 +2243,13 @@ function bindUIEvents() {
   }
 
   const btnConnectGcal = document.getElementById("btn-connect-gcal");
-  if (btnConnectGcal) btnConnectGcal.addEventListener("click", connectGoogleCalendar);
+  if (btnConnectGcal) btnConnectGcal.addEventListener("click", () => connectGoogleCalendar("consent"));
 
   const btnSyncGcal = document.getElementById("btn-sync-gcal");
-  if (btnSyncGcal) btnSyncGcal.addEventListener("click", fetchGoogleCalendarEvents);
+  if (btnSyncGcal) btnSyncGcal.addEventListener("click", () => fetchGoogleCalendarEvents({ silent: false, allowReconnect: true }));
+
+  const btnCalSync = document.getElementById("btn-cal-sync");
+  if (btnCalSync) btnCalSync.addEventListener("click", () => fetchGoogleCalendarEvents({ silent: false, allowReconnect: true }));
 
   const btnDisconnectGcal = document.getElementById("btn-disconnect-gcal");
   if (btnDisconnectGcal) btnDisconnectGcal.addEventListener("click", disconnectGoogleCalendar);
@@ -2255,6 +2388,7 @@ function bindUIEvents() {
     isGuestView = false;
     activeCircle = "home";
     currentPhotoIndex = 0;
+    clearGcalToken();
     gcalEvents = [];
 
     const canvas = document.getElementById("whiteboard-canvas");
