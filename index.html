@@ -51,6 +51,7 @@
 
     <nav class="drawer-nav">
       <button class="drawer-link active" data-view="dashboard">📅 Main Dashboard</button>
+      <button id="nav-link-ai-analyzer" class="drawer-link admin-only hidden" data-view="ai-analyzer">✨ AI Event Analyzer</button>
       <button class="drawer-link" data-view="parents">👤 Parents &amp; Guardians</button>
       <button class="drawer-link" data-view="kids">🧸 Kid Profiles &amp; Care Cards</button>
       <button class="drawer-link" data-view="dependents">🐾 Dependents &amp; Care Cards</button>
@@ -227,6 +228,106 @@
           <div class="resize-handle resize-se admin-only" data-dir="se" title="Drag to resize both directions"></div>
         </article>
 
+      </div>
+    </section>
+
+    <!-- VIEW: AI Event Analyzer (Shown in Menu only when AI API Key is configured) -->
+    <section id="view-ai-analyzer" class="view hidden">
+      <div class="section-header">
+        <div>
+          <h2>✨ AI Event Analyzer</h2>
+          <p class="subtitle">Upload a screenshot or photo of a flyer (or paste event text) to extract details and approve before adding to your calendar. Nothing is sent except what you submit here.</p>
+        </div>
+        <button id="btn-ai-manual-fallback" class="btn btn-outline btn-sm admin-only">+ Add Event Manually</button>
+      </div>
+
+      <div class="cards-grid">
+        <!-- Input Card -->
+        <div class="card">
+          <h3>1. Upload Screenshot or Paste Text</h3>
+          <div class="stack-form" style="margin-top:0.75rem;">
+            <div class="form-section">
+              <label class="form-label" for="ai-image-input">Event Flyer / Screenshot (Optional)</label>
+              <input type="file" id="ai-image-input" accept="image/*" />
+              <div id="ai-image-preview-wrap" class="hidden" style="margin-top:0.5rem;">
+                <img id="ai-image-preview" alt="Uploaded flyer preview" style="max-width:100%; max-height:240px; border-radius:10px; border:1px solid var(--border-color); object-fit:contain;" />
+                <div style="margin-top:0.35rem;">
+                  <button type="button" id="btn-ai-clear-image" class="btn btn-ghost btn-xs">Remove Image</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-section">
+              <label class="form-label" for="ai-text-input">Or Paste Event Details / Message (Optional)</label>
+              <textarea id="ai-text-input" rows="4" placeholder="Paste text from a neighborhood post, school newsletter, or email invite..."></textarea>
+            </div>
+
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+              <button id="btn-run-ai-analyzer" class="btn btn-primary">✨ Analyze With AI</button>
+              <button id="btn-ai-reset" class="btn btn-ghost btn-sm">Clear</button>
+            </div>
+
+            <p id="ai-analyzer-status" class="subtitle" style="margin-top:0.25rem;">Ready. Tip: On the free Gemini tier, crop out sensitive personal details before uploading screenshots.</p>
+          </div>
+        </div>
+
+        <!-- Review & Approval Card -->
+        <div id="ai-review-card" class="card hidden">
+          <h3>2. Review &amp; Approve Event</h3>
+          <p class="subtitle">Double-check the extracted details below (or fill in anything missing) before saving to KinHearth's calendar.</p>
+          <div class="stack-form" style="margin-top:0.75rem;">
+            <div class="form-section">
+              <label class="form-label" for="ai-ev-type">Event Type</label>
+              <select id="ai-ev-type">
+                <option value="Dr. Appointment">🩺 Dr. Appointment</option>
+                <option value="Birthday Party">🎂 Birthday Party</option>
+                <option value="Family Get Together" selected>🏡 Family Get Together</option>
+                <option value="Dinner">🍽️ Dinner</option>
+                <option value="School / Sports / Activity">🎒 School / Sports / Activity</option>
+                <option value="Vet / Pet Care">🐾 Vet / Pet Care</option>
+                <option value="Travel / Vacation">✈️ Travel / Vacation</option>
+                <option value="Holiday / Celebration">🎉 Holiday / Celebration</option>
+                <option value="Miscellaneous">📌 Miscellaneous</option>
+              </select>
+            </div>
+
+            <div class="form-section">
+              <label class="form-label" for="ai-ev-title">Event Name</label>
+              <input type="text" id="ai-ev-title" placeholder="Event title" />
+              <label class="form-label" for="ai-ev-date" style="margin-top:0.25rem;">Date &amp; Time</label>
+              <input type="date" id="ai-ev-date" />
+              <input type="time" id="ai-ev-time" />
+            </div>
+
+            <div class="form-section">
+              <label class="form-label" for="ai-ev-person">Related Parent, Child, Dependent, or Group</label>
+              <select id="ai-ev-person"></select>
+            </div>
+
+            <div class="form-section">
+              <label class="form-label" for="ai-ev-location-name">Location Name (Optional)</label>
+              <input type="text" id="ai-ev-location-name" placeholder="Venue or place name" />
+              <label class="form-label" for="ai-ev-address" style="margin-top:0.25rem;">Address (Auto-links to Google Maps)</label>
+              <input type="text" id="ai-ev-address" placeholder="Street address or Maps URL" />
+            </div>
+
+            <div class="form-section">
+              <label class="form-label" for="ai-ev-link">Related Link (Optional)</label>
+              <input type="text" id="ai-ev-link" placeholder="https://..." />
+              <label class="form-label" for="ai-ev-notes" style="margin-top:0.25rem;">General Information / Notes</label>
+              <textarea id="ai-ev-notes" rows="3" placeholder="Any extra details from the flyer..."></textarea>
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="ai-ev-shared" checked /> Share with Extended Family (Guest Code viewers)
+            </label>
+
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+              <button id="btn-ai-approve-event" class="btn btn-primary">✅ Approve &amp; Add to Calendar</button>
+              <button id="btn-ai-discard" class="btn btn-ghost btn-sm">Discard</button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -412,12 +513,11 @@
 
         <div class="card">
           <h3>✨ Optional AI Integration</h3>
-          <p class="subtitle">Add your own AI API key in the setup wizard to unlock smart household helpers powered directly from your browser:</p>
-          <ul class="simple-list" style="margin-top:0.65rem; font-size:0.9rem;">
-            <li>📄 <strong>Event &amp; Flyer Extraction:</strong> Snap a photo or paste text from school newsletters, sports schedules, or party invites to turn them into calendar events automatically.</li>
-            <li>🍽️ <strong>Allergy-Aware Meal &amp; Grocery Ideas:</strong> Generate dinner plans and shopping list items tailored around your kids' and dependents' saved allergies and food preferences.</li>
-            <li>✅ <strong>Smart Note-to-Checklist:</strong> Convert messy Quick Notepad jots into organized daily chores or grocery items in one tap.</li>
-          </ul>
+          <p class="subtitle">Add your own Gemini API key in the setup wizard to unlock <strong>✨ AI Event Analyzer</strong> in the menu drawer.</p>
+          <p id="ai-key-status-text" class="subtitle" style="margin-top:0.5rem;">No AI API key configured yet.</p>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.85rem;">
+            <button id="btn-open-ai-analyzer-from-settings" class="btn btn-outline btn-sm admin-only hidden">Open AI Event Analyzer</button>
+          </div>
         </div>
       </div>
     </section>

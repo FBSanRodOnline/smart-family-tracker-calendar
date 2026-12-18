@@ -1,4 +1,4 @@
-// KinHearth v1 — Sandbox Demo Mode + Clean-Slate Production + Firebase Auth/DB & Google Calendar Sync
+// KinHearth v1 — Sandbox Demo Mode + Clean-Slate Production + Firebase Auth/DB, Google Calendar Sync & AI Event Analyzer
 const STORAGE_KEY = "kinhearth_live_v1";
 const GCAL_TOKEN_KEY = "kinhearth_gcal_token_v1";
 
@@ -215,6 +215,18 @@ const DEFAULT_WIDGET_GRID = {
 
 const DEFAULT_WIDGET_ORDER = ["calendar", "photos", "whiteboard", "notepad", "chores", "groceries"];
 
+const AI_EVENT_TYPES = [
+  "Dr. Appointment",
+  "Birthday Party",
+  "Family Get Together",
+  "Dinner",
+  "School / Sports / Activity",
+  "Vet / Pet Care",
+  "Travel / Vacation",
+  "Holiday / Celebration",
+  "Miscellaneous"
+];
+
 let state = null;
 let isDemoMode = true;
 let isGuestView = false;
@@ -235,6 +247,10 @@ let gcalTokenExpiresAt = 0;
 let gcalEvents = [];
 let gcalAutoSyncTimerId = null;
 let gcalSyncInFlight = false;
+
+// AI Event Analyzer State
+let pendingAiImageDataUrl = "";
+let pendingAiImageMime = "image/jpeg";
 
 // Parent, Kid, Dependent, Contact & Event Modal State
 let editingParentId = null;
@@ -299,7 +315,7 @@ function updateAdminAuthUI() {
   } else {
     statusEl.innerHTML = allowlist.length > 0
       ? `Not signed in. Only approved admin emails (${allowlist.join(", ")}) can edit.`
-      : `Not signed in. Add admin emails in the Setup Wizard and sign in with Google to lock editing to you and your wife.`;
+      : `Not signed in. Add admin emails in the Setup Wizard and sign in with Google to lock editing to approved household admins.`;
     signInBtn.classList.remove("hidden");
     signOutBtn.classList.add("hidden");
   }
@@ -632,7 +648,6 @@ function startGcalAutoSyncLoop() {
     clearInterval(gcalAutoSyncTimerId);
     gcalAutoSyncTimerId = null;
   }
-  // Automatically refresh every 5 minutes while the tab is open
   gcalAutoSyncTimerId = setInterval(() => {
     if (!document.hidden && gcalAccessToken) {
       fetchGoogleCalendarEvents({ silent: true, allowReconnect: false });
@@ -643,14 +658,12 @@ function startGcalAutoSyncLoop() {
 function initGoogleCalendarAutoSync() {
   if (isDemoMode || isGuestView) return;
 
-  // Restore saved session token on page load if still valid
   if (loadSavedGcalToken()) {
     updateGcalStatusUI('<span style="color:#15803d;font-weight:600;">Connected to Google Calendar.</span> Syncing latest events...');
     fetchGoogleCalendarEvents({ silent: true, allowReconnect: false });
     startGcalAutoSyncLoop();
   }
 
-  // Automatically re-sync when switching back to this tab (e.g., after deleting an event on your phone)
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && gcalAccessToken && !isDemoMode && !isGuestView) {
       fetchGoogleCalendarEvents({ silent: true, allowReconnect: false });
@@ -670,6 +683,168 @@ function disconnectGoogleCalendar() {
   gcalEvents = [];
   updateGcalStatusUI("Disconnected from Google Calendar.");
   renderCalendar();
+}
+
+// --- AI Event Analyzer (Gemini API — On-Demand Single-Item Extraction) ---
+function hasAiApiKey() {
+  return Boolean((state?.aiApiKey || "").trim());
+}
+
+function updateAiAvailabilityUI() {
+  const showAi = hasAiApiKey() && !isReadOnlyMode();
+  const navLink = document.getElementById("nav-link-ai-analyzer");
+  if (navLink) navLink.classList.toggle("hidden", !showAi);
+
+  const openBtn = document.getElementById("btn-open-ai-analyzer-from-settings");
+  if (openBtn) openBtn.classList.toggle("hidden", !showAi);
+
+  const statusEl = document.getElementById("ai-key-status-text");
+  if (statusEl) {
+    statusEl.innerHTML = hasAiApiKey()
+      ? `<span style="color:#15803d;font-weight:600;">AI API key saved.</span> <strong>✨ AI Event Analyzer</strong> is unlocked in your menu.`
+      : `No AI API key configured yet. Paste a free Gemini key in the Setup Wizard to unlock it.`;
+  }
+}
+
+function setAiStatus(msg, isError = false) {
+  const el = document.getElementById("ai-analyzer-status");
+  if (!el) return;
+  el.style.color = isError ? "#b91c1c" : "";
+  el.innerHTML = msg;
+}
+
+function switchActiveView(viewName) {
+  document.querySelectorAll(".drawer-link").forEach(l => {
+    l.classList.toggle("active", l.dataset.view === viewName);
+  });
+  document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
+  const target = document.getElementById(`view-${viewName}`);
+  if (target) target.classList.remove("hidden");
+  if (viewName === "ai-analyzer") {
+    populatePersonSelectById("ai-ev-person");
+  }
+}
+
+function resetAiAnalyzerForm() {
+  pendingAiImageDataUrl = "";
+  pendingAiImageMime = "image/jpeg";
+  const imgInput = document.getElementById("ai-image-input");
+  if (imgInput) imgInput.value = "";
+  const textInput = document.getElementById("ai-text-input");
+  if (textInput) textInput.value = "";
+  const previewWrap = document.getElementById("ai-image-preview-wrap");
+  if (previewWrap) previewWrap.classList.add("hidden");
+  const previewImg = document.getElementById("ai-image-preview");
+  if (previewImg) previewImg.src = "";
+  const reviewCard = document.getElementById("ai-review-card");
+  if (reviewCard) reviewCard.classList.add("hidden");
+  setAiStatus("Ready. Tip: On the free Gemini tier, crop out sensitive personal details before uploading screenshots.");
+}
+
+function populateAiReviewCard(parsed) {
+  populatePersonSelectById("ai-ev-person");
+
+  const typeSelect = document.getElementById("ai-ev-type");
+  const matchedType = AI_EVENT_TYPES.includes(parsed?.type) ? parsed.type : "Family Get Together";
+  if (typeSelect) typeSelect.value = matchedType;
+
+  document.getElementById("ai-ev-title").value = parsed?.title || "";
+  document.getElementById("ai-ev-date").value = /^\d{4}-\d{2}-\d{2}$/.test(parsed?.date || "")
+    ? parsed.date
+    : toISODate(new Date());
+  document.getElementById("ai-ev-time").value = /^\d{2}:\d{2}$/.test(parsed?.time || "")
+    ? parsed.time
+    : "12:00";
+  document.getElementById("ai-ev-location-name").value = parsed?.locationName || "";
+  document.getElementById("ai-ev-address").value = parsed?.address || "";
+  document.getElementById("ai-ev-link").value = parsed?.link || "";
+  document.getElementById("ai-ev-notes").value = parsed?.notes || "";
+  document.getElementById("ai-ev-shared").checked = true;
+
+  document.getElementById("ai-review-card").classList.remove("hidden");
+}
+
+async function runAiEventAnalysis() {
+  if (isReadOnlyMode()) return;
+  const apiKey = (state?.aiApiKey || "").trim();
+  if (!apiKey) {
+    setAiStatus("Add your Gemini API key in Setup & Integrations → Launch Clean-Slate Setup Wizard first.", true);
+    return;
+  }
+
+  const pastedText = (document.getElementById("ai-text-input")?.value || "").trim();
+  if (!pendingAiImageDataUrl && !pastedText) {
+    setAiStatus("Upload a screenshot/photo or paste event text before clicking Analyze.", true);
+    return;
+  }
+
+  const runBtn = document.getElementById("btn-run-ai-analyzer");
+  if (runBtn) {
+    runBtn.disabled = true;
+    runBtn.textContent = "⏳ Analyzing...";
+  }
+  setAiStatus("Scanning event details with Gemini...");
+
+  try {
+    const todayISO = toISODate(new Date());
+    const instruction = [
+      `Today's date is ${todayISO}.`,
+      "Extract event details from the provided image and/or text into strict JSON with these exact keys:",
+      "title (string), type (one of: Dr. Appointment, Birthday Party, Family Get Together, Dinner, School / Sports / Activity, Vet / Pet Care, Travel / Vacation, Holiday / Celebration, Miscellaneous),",
+      "date (YYYY-MM-DD, infer year from today if omitted), time (HH:MM in 24-hour format, or empty string if all-day/unknown),",
+      "locationName (string), address (string), link (string URL if shown), notes (concise summary of extra details like cost, RSVP, dress code, or what to bring).",
+      "If any field is missing, return an empty string for that field."
+    ].join(" ");
+
+    const parts = [{ text: instruction }];
+    if (pastedText) {
+      parts.push({ text: `Event text:\n${pastedText}` });
+    }
+    if (pendingAiImageDataUrl) {
+      const base64Data = pendingAiImageDataUrl.split(",")[1];
+      if (base64Data) {
+        parts.push({
+          inline_data: {
+            mime_type: pendingAiImageMime || "image/jpeg",
+            data: base64Data
+          }
+        });
+      }
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: {
+          response_mime_type: "application/json",
+          temperature: 0.1
+        }
+      })
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`HTTP ${res.status}${errText ? ` — ${errText.slice(0, 140)}` : ""}`);
+    }
+
+    const data = await res.json();
+    const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+    const parsed = JSON.parse(rawJson);
+
+    populateAiReviewCard(parsed);
+    setAiStatus('<span style="color:#15803d;font-weight:600;">Event extracted!</span> Review and edit the fields on the right, then click <strong>Approve &amp; Add to Calendar</strong>.');
+  } catch (err) {
+    console.error("AI Event Analyzer error:", err);
+    setAiStatus("Could not extract event details from that input. Try a clearer image or click <strong>+ Add Event Manually</strong> above.", true);
+  } finally {
+    if (runBtn) {
+      runBtn.disabled = false;
+      runBtn.textContent = "✨ Analyze With AI";
+    }
+  }
 }
 
 // --- Helpers ---
@@ -1316,6 +1491,7 @@ function renderAll() {
   });
 
   updateAdminAuthUI();
+  updateAiAvailabilityUI();
   applyWidgetGrid();
   renderPhotoGallery();
   renderNotepad();
@@ -1348,8 +1524,9 @@ function renderCalendarSwitcher() {
   });
 }
 
-function populateEventPersonDropdown() {
-  const select = document.getElementById("ev-person");
+function populatePersonSelectById(selectId) {
+  const select = document.getElementById(selectId);
+  if (!select) return;
   select.innerHTML = `
     <option value="Family|Family">🏠 Whole Family (Terracotta)</option>
     <option value="Parents|Parents">👤 Parents — Both (Blue)</option>
@@ -1380,6 +1557,10 @@ function populateEventPersonDropdown() {
     opt.textContent = `${icon} ${d.name} (${d.type})`;
     select.appendChild(opt);
   });
+}
+
+function populateEventPersonDropdown() {
+  populatePersonSelectById("ev-person");
 }
 
 function openEventModal(eventToEdit = null, defaultDateISO = null) {
@@ -2200,13 +2381,99 @@ function bindUIEvents() {
 
   document.querySelectorAll(".drawer-link").forEach(link => {
     link.addEventListener("click", () => {
-      document.querySelectorAll(".drawer-link").forEach(l => l.classList.remove("active"));
-      link.classList.add("active");
-      document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
-      document.getElementById(`view-${link.dataset.view}`).classList.remove("hidden");
+      switchActiveView(link.dataset.view);
       toggleDrawer(false);
     });
   });
+
+  const btnOpenAiFromSettings = document.getElementById("btn-open-ai-analyzer-from-settings");
+  if (btnOpenAiFromSettings) {
+    btnOpenAiFromSettings.addEventListener("click", () => switchActiveView("ai-analyzer"));
+  }
+
+  // AI Event Analyzer Bindings
+  const aiImageInput = document.getElementById("ai-image-input");
+  if (aiImageInput) {
+    aiImageInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        pendingAiImageDataUrl = await resizeImageToDataURL(file, 1280, 0.85);
+        pendingAiImageMime = "image/jpeg";
+        const preview = document.getElementById("ai-image-preview");
+        const wrap = document.getElementById("ai-image-preview-wrap");
+        if (preview) preview.src = pendingAiImageDataUrl;
+        if (wrap) wrap.classList.remove("hidden");
+        setAiStatus("Image ready. Click <strong>✨ Analyze With AI</strong> to scan it.");
+      } catch (_) {
+        setAiStatus("Could not read that image file. Try a standard JPG or PNG.", true);
+      }
+    });
+  }
+
+  const btnAiClearImg = document.getElementById("btn-ai-clear-image");
+  if (btnAiClearImg) {
+    btnAiClearImg.addEventListener("click", () => {
+      pendingAiImageDataUrl = "";
+      document.getElementById("ai-image-input").value = "";
+      document.getElementById("ai-image-preview-wrap").classList.add("hidden");
+      document.getElementById("ai-image-preview").src = "";
+    });
+  }
+
+  const btnRunAi = document.getElementById("btn-run-ai-analyzer");
+  if (btnRunAi) btnRunAi.addEventListener("click", runAiEventAnalysis);
+
+  const btnAiReset = document.getElementById("btn-ai-reset");
+  if (btnAiReset) btnAiReset.addEventListener("click", resetAiAnalyzerForm);
+
+  const btnAiDiscard = document.getElementById("btn-ai-discard");
+  if (btnAiDiscard) {
+    btnAiDiscard.addEventListener("click", () => {
+      document.getElementById("ai-review-card").classList.add("hidden");
+      setAiStatus("Draft discarded. Upload another flyer or add an event manually.");
+    });
+  }
+
+  const btnAiManual = document.getElementById("btn-ai-manual-fallback");
+  if (btnAiManual) {
+    btnAiManual.addEventListener("click", () => openEventModal(null, toISODate(new Date())));
+  }
+
+  const btnAiApprove = document.getElementById("btn-ai-approve-event");
+  if (btnAiApprove) {
+    btnAiApprove.addEventListener("click", () => {
+      if (isReadOnlyMode()) return;
+      const title = document.getElementById("ai-ev-title").value.trim();
+      if (!title) {
+        setAiStatus("Please enter an Event Name before saving to the calendar.", true);
+        return;
+      }
+
+      const [personLabel, category] = (document.getElementById("ai-ev-person").value || "Family|Family").split("|");
+      const newEvent = {
+        id: "ev_" + Date.now(),
+        type: document.getElementById("ai-ev-type").value,
+        title,
+        date: document.getElementById("ai-ev-date").value || toISODate(new Date()),
+        time: document.getElementById("ai-ev-time").value || "12:00",
+        person: personLabel,
+        category: category || "Family",
+        locationName: document.getElementById("ai-ev-location-name").value.trim(),
+        address: document.getElementById("ai-ev-address").value.trim(),
+        link: document.getElementById("ai-ev-link").value.trim(),
+        notes: document.getElementById("ai-ev-notes").value.trim(),
+        shared: document.getElementById("ai-ev-shared").checked,
+        registry: []
+      };
+
+      state.events.push(newEvent);
+      saveState();
+      resetAiAnalyzerForm();
+      renderCalendar();
+      switchActiveView("dashboard");
+    });
+  }
 
   document.getElementById("btn-fullscreen").addEventListener("click", () => {
     if (!document.fullscreenElement) {
